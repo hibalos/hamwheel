@@ -75,7 +75,7 @@ Configure your MCP-compatible client with the Hamwheel endpoint URL and Bearer t
 curl -sS -X POST http://127.0.0.1:5173/api/v1/mcp \
   -H "Content-Type: application/json" \
   -H "Authorization: Bearer <YOUR_VIEWER_TOKEN>" \
-  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}'
+  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"curl","version":"1.0.0"}}}'
 
 curl -sS -X POST http://127.0.0.1:5173/api/v1/mcp \
   -H "Content-Type: application/json" \
