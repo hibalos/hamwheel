@@ -12,7 +12,7 @@ export function buildOpenApiDocument(serverUrl: string): Record<string, unknown>
     openapi: '3.1.0',
     info: {
       title: 'Hamwheel Read-Only Agent API',
-      version: '0.1.0',
+      version: '0.2.0',
       description: `Read-only hamster wheel activity API for AI agents and automated observers. ${NON_MEDICAL_DISCLAIMER}`,
     },
     servers: [{ url: normalizedServerUrl }],

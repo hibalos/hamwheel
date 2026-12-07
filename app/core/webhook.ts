@@ -475,7 +475,7 @@ export async function deliverWebhook(
   const formatted = formatWebhookPayload(config.webhookFormat, event, config.webhookLang ?? 'en');
   const headers: Record<string, string> = {
     'Content-Type': formatted.contentType,
-    'User-Agent': 'hamwheel-backend/0.1.0',
+    'User-Agent': 'hamwheel-backend/0.2.0',
     ...formatted.headers,
   };
 
