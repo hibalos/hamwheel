@@ -96,7 +96,11 @@ describe('core/mcp handleMcpMessage', () => {
         jsonrpc: '2.0',
         id: 1,
         method: 'initialize',
-        params: { protocolVersion: '2025-03-26', capabilities: {} },
+        params: {
+          protocolVersion: '2025-03-26',
+          capabilities: {},
+          clientInfo: { name: 'test-client', version: '1.0.0' },
+        },
       },
       { service, nowMs },
     );
@@ -118,7 +122,11 @@ describe('core/mcp handleMcpMessage', () => {
         jsonrpc: '2.0',
         id: 'init-2',
         method: 'initialize',
-        params: { protocolVersion: '2099-01-01' },
+        params: {
+          protocolVersion: '2099-01-01',
+          capabilities: {},
+          clientInfo: { name: 'test-client', version: '1.0.0' },
+        },
       },
       { service, nowMs },
     );
@@ -380,6 +388,61 @@ describe('core/mcp handleMcpMessage', () => {
       expect((res.body?.error as { code: number }).code).toBe(-32602);
     }
   });
+
+  it('handles JSON-RPC notifications without body and rejects missing/invalid initialize params', async () => {
+    const { service, nowMs } = seedFixture();
+
+    // notifications/cancelled (without id) -> 202, null body
+    const cancelledNotif = await handleMcpMessage(
+      {
+        jsonrpc: '2.0',
+        method: 'notifications/cancelled',
+        params: { requestId: 42, reason: 'User cancelled' },
+      },
+      { service, nowMs },
+    );
+    expect(cancelledNotif).toEqual({ status: 202, body: null });
+
+    // notifications/cancelled with id -> 400 -32600
+    const cancelledWithId = await handleMcpMessage(
+      { jsonrpc: '2.0', id: 42, method: 'notifications/cancelled' },
+      { service, nowMs },
+    );
+    expect(cancelledWithId.status).toBe(400);
+    expect((cancelledWithId.body?.error as { code: number }).code).toBe(-32600);
+
+    // Unsupported notifications (no id) -> 400 with null body (never return JSON-RPC response)
+    for (const method of ['notifications/roots/list_changed', 'notifications/unknown']) {
+      const res = await handleMcpMessage({ jsonrpc: '2.0', method }, { service, nowMs });
+      expect(res).toEqual({ status: 400, body: null });
+    }
+
+    // initialize requires protocolVersion (non-empty string), capabilities (object), and clientInfo ({ name, version })
+    const invalidInitParams: unknown[] = [
+      undefined,
+      [],
+      {},
+      { capabilities: {}, clientInfo: { name: 'c', version: '1' } },
+      { protocolVersion: '', capabilities: {}, clientInfo: { name: 'c', version: '1' } },
+      { protocolVersion: 123, capabilities: {}, clientInfo: { name: 'c', version: '1' } },
+      { protocolVersion: '2025-06-18', clientInfo: { name: 'c', version: '1' } },
+      { protocolVersion: '2025-06-18', capabilities: [], clientInfo: { name: 'c', version: '1' } },
+      { protocolVersion: '2025-06-18', capabilities: {} },
+      { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: 'bad' },
+      { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: '', version: '1' } },
+      { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'c', version: '' } },
+      { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'c', version: 1 } },
+    ];
+    for (const params of invalidInitParams) {
+      const msg: Record<string, unknown> = { jsonrpc: '2.0', id: 30, method: 'initialize' };
+      if (params !== undefined) {
+        msg.params = params;
+      }
+      const res = await handleMcpMessage(msg, { service, nowMs });
+      expect(res.status).toBe(200);
+      expect((res.body?.error as { code: number }).code).toBe(-32602);
+    }
+  });
 });
 
 describe('/api/v1/mcp HTTP route', () => {
@@ -523,5 +586,108 @@ describe('/api/v1/mcp HTTP route', () => {
     const okJson = (await okRes.json()) as { id: number; result: { isError: boolean } };
     expect(okJson.id).toBe(99);
     expect(okJson.result.isError).toBe(false);
+  });
+
+  it('validates MCP-Protocol-Version header after origin/auth and serves empty body for notifications over HTTP', async () => {
+    const { service } = seedFixture();
+    const config = createDefaultConfig({ viewerToken: 'mcp-secret', timezone: 'UTC' });
+    mockRuntime = { config, service };
+
+    // Cross-origin & auth still take precedence over MCP-Protocol-Version header
+    const crossOriginUnsupported = await callMcpPost(
+      new Request('http://localhost/api/v1/mcp', {
+        method: 'POST',
+        headers: {
+          Origin: 'https://evil.example',
+          'MCP-Protocol-Version': '2099-01-01',
+        },
+        body: '{}',
+      }),
+    );
+    expect(crossOriginUnsupported.status).toBe(403);
+    expect(crossOriginUnsupported.headers.get('cache-control')).toBe('private, no-store');
+
+    const unauthUnsupported = await callMcpPost(
+      new Request('http://localhost/api/v1/mcp', {
+        method: 'POST',
+        headers: {
+          Origin: 'http://localhost',
+          'MCP-Protocol-Version': '2099-01-01',
+        },
+        body: '{}',
+      }),
+    );
+    expect(unauthUnsupported.status).toBe(401);
+    expect(unauthUnsupported.headers.get('cache-control')).toBe('private, no-store');
+
+    // Unsupported or empty MCP-Protocol-Version header -> 400 with Cache-Control: private, no-store
+    for (const badVersion of ['2099-01-01', '', 'invalid']) {
+      const badHeaderRes = await callMcpPost(
+        new Request('http://localhost/api/v1/mcp', {
+          method: 'POST',
+          headers: {
+            Authorization: 'Bearer mcp-secret',
+            'MCP-Protocol-Version': badVersion,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }),
+        }),
+      );
+      expect(badHeaderRes.status).toBe(400);
+      expect(badHeaderRes.headers.get('cache-control')).toBe('private, no-store');
+    }
+
+    // Supported MCP-Protocol-Version headers pass -> 200
+    for (const okVersion of ['2025-06-18', '2025-03-26', '2024-11-05']) {
+      const okHeaderRes = await callMcpPost(
+        new Request('http://localhost/api/v1/mcp', {
+          method: 'POST',
+          headers: {
+            Authorization: 'Bearer mcp-secret',
+            'MCP-Protocol-Version': okVersion,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'ping' }),
+        }),
+      );
+      expect(okHeaderRes.status).toBe(200);
+      expect(okHeaderRes.headers.get('cache-control')).toBe('private, no-store');
+    }
+
+    // notifications/cancelled -> HTTP 202 empty body
+    const cancelledHttp = await callMcpPost(
+      new Request('http://localhost/api/v1/mcp', {
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer mcp-secret',
+          'MCP-Protocol-Version': '2025-06-18',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          method: 'notifications/cancelled',
+          params: { requestId: 1 },
+        }),
+      }),
+    );
+    expect(cancelledHttp.status).toBe(202);
+    expect(cancelledHttp.headers.get('cache-control')).toBe('private, no-store');
+    expect(await cancelledHttp.text()).toBe('');
+
+    // Unknown notification (no id) -> HTTP 400 empty body
+    const unknownNotifHttp = await callMcpPost(
+      new Request('http://localhost/api/v1/mcp', {
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer mcp-secret',
+          'MCP-Protocol-Version': '2025-06-18',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/unknown' }),
+      }),
+    );
+    expect(unknownNotifHttp.status).toBe(400);
+    expect(unknownNotifHttp.headers.get('cache-control')).toBe('private, no-store');
+    expect(await unknownNotifHttp.text()).toBe('');
   });
 });

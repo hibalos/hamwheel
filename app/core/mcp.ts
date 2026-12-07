@@ -117,9 +117,13 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = [
   },
 ];
 
-const KNOWN_METHODS = new Set([
-  'initialize',
+const SUPPORTED_NOTIFICATIONS = new Set([
   'notifications/initialized',
+  'notifications/cancelled',
+]);
+
+const KNOWN_REQUEST_METHODS = new Set([
+  'initialize',
   'ping',
   'tools/list',
   'tools/call',
@@ -278,38 +282,53 @@ export async function handleMcpMessage(
     return { status: 400, body: jsonRpcError(null, -32600, 'Invalid Request') };
   }
 
-  if (msg.method === 'notifications/initialized') {
+  if (SUPPORTED_NOTIFICATIONS.has(msg.method)) {
     if (hasId) {
       return {
         status: 400,
         body: jsonRpcError(rawId as string | number, -32600, 'Invalid Request'),
       };
     }
+    if (msg.params !== undefined && !isPlainObject(msg.params)) {
+      return { status: 400, body: null };
+    }
     return { status: 202, body: null };
   }
 
   if (!hasId) {
-    if (KNOWN_METHODS.has(msg.method)) {
+    if (KNOWN_REQUEST_METHODS.has(msg.method)) {
       return { status: 400, body: jsonRpcError(null, -32600, 'Invalid Request') };
     }
-    return { status: 200, body: jsonRpcError(null, -32601, 'Method not found') };
+    return { status: 400, body: null };
   }
 
   const id = rawId as string | number;
   const nowMs = deps.nowMs ?? Date.now();
 
   if (msg.method === 'initialize') {
-    if (msg.params !== undefined && !isPlainObject(msg.params)) {
+    if (!isPlainObject(msg.params)) {
       return { status: 200, body: jsonRpcError(id, -32602, 'Invalid params') };
     }
-    const requestedVersion = msg.params?.protocolVersion;
-    if (requestedVersion !== undefined && typeof requestedVersion !== 'string') {
+    const requestedVersion = msg.params.protocolVersion;
+    if (typeof requestedVersion !== 'string' || requestedVersion.trim().length === 0) {
       return { status: 200, body: jsonRpcError(id, -32602, 'Invalid params') };
     }
-    const protocolVersion =
-      requestedVersion && MCP_SUPPORTED_PROTOCOL_VERSIONS.has(requestedVersion)
-        ? requestedVersion
-        : MCP_LATEST_PROTOCOL_VERSION;
+    if (!isPlainObject(msg.params.capabilities)) {
+      return { status: 200, body: jsonRpcError(id, -32602, 'Invalid params') };
+    }
+    const clientInfo = msg.params.clientInfo;
+    if (
+      !isPlainObject(clientInfo) ||
+      typeof clientInfo.name !== 'string' ||
+      clientInfo.name.trim().length === 0 ||
+      typeof clientInfo.version !== 'string' ||
+      clientInfo.version.trim().length === 0
+    ) {
+      return { status: 200, body: jsonRpcError(id, -32602, 'Invalid params') };
+    }
+    const protocolVersion = MCP_SUPPORTED_PROTOCOL_VERSIONS.has(requestedVersion)
+      ? requestedVersion
+      : MCP_LATEST_PROTOCOL_VERSION;
 
     return {
       status: 200,

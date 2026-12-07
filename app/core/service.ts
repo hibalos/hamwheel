@@ -309,17 +309,15 @@ export class HamwheelService {
     const endDay = getPreviousCompletedDay(nowSec, effectiveTz, device.dayCutoffHour);
     const startDay = addCalendarDays(endDay, -(days - 1));
 
-    let trendDays;
+    let trendDays: DailySummaryRecord[];
     if (effectiveTz === device.timezone) {
-      const stored = await this.repo.listRecentDailySummaries(
-        device.deviceId,
-        addCalendarDays(endDay, 1),
+      trendDays = await this.resolveTrendSummariesInDeviceTimezone(
+        device,
+        startDay,
+        endDay,
         days,
+        nowSec,
       );
-      trendDays = stored
-        .filter((s) => s.day >= startDay && s.day <= endDay)
-        .sort((a, b) => a.day.localeCompare(b.day))
-        .map(toTrendDay);
     } else {
       const computed = await this.computeSummariesInTimezone(
         device,
@@ -331,8 +329,7 @@ export class HamwheelService {
       trendDays = computed
         .map((entry) => entry.summary)
         .filter((s) => s.day >= startDay && s.day <= endDay && s.binCount > 0)
-        .sort((a, b) => a.day.localeCompare(b.day))
-        .map(toTrendDay);
+        .sort((a, b) => a.day.localeCompare(b.day));
     }
 
     return buildActivityTrendResponse({
@@ -341,7 +338,7 @@ export class HamwheelService {
       daysRequested: days,
       startDay,
       endDay,
-      days: trendDays,
+      days: trendDays.map(toTrendDay),
     });
   }
 
@@ -703,6 +700,134 @@ export class HamwheelService {
     }
 
     return results;
+  }
+
+  private async resolveTrendSummariesInDeviceTimezone(
+    device: DeviceRecord,
+    startDay: string,
+    endDay: string,
+    days: number,
+    nowSec: number,
+  ): Promise<DailySummaryRecord[]> {
+    const stored = await this.repo.listRecentDailySummaries(
+      device.deviceId,
+      addCalendarDays(endDay, 1),
+      days + 7,
+    );
+    const storedByDay = new Map(stored.map((s) => [s.day, s]));
+
+    const targetDays: string[] = [];
+    for (let offset = -(days - 1); offset <= 0; offset++) {
+      targetDays.push(addCalendarDays(endDay, offset));
+    }
+
+    const missingTargetDays = targetDays.filter((d) => !storedByDay.has(d));
+    if (missingTargetDays.length === 0) {
+      return targetDays
+        .map((d) => storedByDay.get(d)!)
+        .filter((s) => s.binCount > 0);
+    }
+
+    // Supplement un-cronned days from raw minute_bins in a single range query while
+    // reusing persisted daily_summaries whenever available.
+    const computeStartDay = addCalendarDays(missingTargetDays[0], -7);
+    const computeEndDay = missingTargetDays[missingTargetDays.length - 1];
+    const computeRangeDays: string[] = [];
+    for (let cursorDay = computeStartDay; cursorDay <= computeEndDay; cursorDay = addCalendarDays(cursorDay, 1)) {
+      computeRangeDays.push(cursorDay);
+    }
+
+    const uncachedDays = computeRangeDays.filter((d) => !storedByDay.has(d));
+    const firstUncachedWin = getLogicalDayWindow(
+      uncachedDays[0],
+      device.timezone,
+      device.dayCutoffHour,
+    );
+    const lastUncachedWin = getLogicalDayWindow(
+      uncachedDays[uncachedDays.length - 1],
+      device.timezone,
+      device.dayCutoffHour,
+    );
+    const allBins = await this.repo.getBinsInRange(
+      device.deviceId,
+      firstUncachedWin.startTs,
+      lastUncachedWin.endTs,
+    );
+
+    const windows = computeRangeDays.map((d) =>
+      getLogicalDayWindow(d, device.timezone, device.dayCutoffHour),
+    );
+    const binsByDay: NormalizedBin[][] = windows.map(() => []);
+    let binCursor = 0;
+    for (let i = 0; i < windows.length; i++) {
+      const win = windows[i];
+      while (binCursor < allBins.length && allBins[binCursor].binEndTs <= win.startTs) {
+        binCursor += 1;
+      }
+      while (binCursor < allBins.length && allBins[binCursor].binEndTs <= win.endTs) {
+        binsByDay[i].push(allBins[binCursor]);
+        binCursor += 1;
+      }
+    }
+
+    const resolvedByDay = new Map<string, DailySummaryRecord>();
+    for (let i = 0; i < computeRangeDays.length; i++) {
+      const day = computeRangeDays[i];
+      const persisted = storedByDay.get(day);
+      if (persisted) {
+        resolvedByDay.set(day, persisted);
+        continue;
+      }
+
+      const prevDayKey = addCalendarDays(day, -1);
+      const prevDaySummary = resolvedByDay.get(prevDayKey) ?? storedByDay.get(prevDayKey) ?? null;
+      const baselineSummaries: DailySummaryRecord[] = [];
+      for (let offset = 1; offset <= 7; offset++) {
+        const baseKey = addCalendarDays(day, -offset);
+        const base = resolvedByDay.get(baseKey) ?? storedByDay.get(baseKey);
+        if (base) {
+          baselineSummaries.push(base);
+        }
+      }
+
+      const computed = computeDailySummary({
+        deviceId: device.deviceId,
+        day,
+        timezone: device.timezone,
+        dayCutoffHour: device.dayCutoffHour,
+        trackDiameterMm: device.trackDiameterMm,
+        bins: binsByDay[i],
+        prevDaySummary,
+        baselineSummaries,
+        maxPlausibleSpeedMps: this.config.maxPlausibleSpeedMps,
+        warmupDays: this.config.warmupDays,
+        minCoverageBins: this.config.minCoverageBins,
+        computedAt: nowSec,
+      });
+
+      const alerts = evaluateDailyAlerts({
+        distanceM: computed.summary.distanceM,
+        binCount: computed.summary.binCount,
+        median7d: computed.median7d,
+        qualifiedBaselineDays: computed.qualifiedBaselineDays,
+        warmupDays: this.config.warmupDays,
+        minCoverageBins: this.config.minCoverageBins,
+        lowActivityRatio: this.config.lowActivityRatio,
+        highSpikeRatio: this.config.highSpikeRatio,
+        highSpikeMinDistanceM: this.config.highSpikeMinDistanceM,
+      });
+
+      resolvedByDay.set(day, { ...computed.summary, alerts });
+    }
+
+    const result: DailySummaryRecord[] = [];
+    for (const day of targetDays) {
+      const summary = storedByDay.get(day) ?? resolvedByDay.get(day);
+      if (summary && summary.binCount > 0) {
+        result.push(summary);
+      }
+    }
+    return result;
   }
 
   private async resolveDevice(deviceId?: string): Promise<DeviceRecord | null> {

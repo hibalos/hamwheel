@@ -4,6 +4,16 @@ import { parseTrendDaysParam } from '../../../core/trend.js';
 import { errorResponse, getCookieValue, VIEWER_COOKIE_NAME } from '../../../lib/http.js';
 import { createRuntime } from '../../../lib/runtime.js';
 
+function withNoStore(response: Response): Response {
+  const headers = new Headers(response.headers);
+  headers.set('Cache-Control', 'private, no-store');
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+}
+
 export const GET = defineHandler(async (c) => {
   try {
     const { config, service } = createRuntime();
@@ -19,6 +29,6 @@ export const GET = defineHandler(async (c) => {
       headers: { 'Cache-Control': 'private, no-store' },
     });
   } catch (err) {
-    return errorResponse(err);
+    return withNoStore(errorResponse(err));
   }
 });

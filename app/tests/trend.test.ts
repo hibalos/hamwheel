@@ -320,6 +320,194 @@ describe('core/trend and HamwheelService.getActivityTrend', () => {
     });
     await expect(service.getActivityTrend({ timezone: '' })).rejects.toBeInstanceOf(DomainError);
   });
+
+  it('excludes unobserved 0-bin cron days, preserves 0-rev observed days, and supplements un-cronned raw bins in device timezone', async () => {
+    const repo = new InMemoryTelemetryRepository();
+    repo.seedDevice(makeDevice({ deviceId: 'wheel-01', timezone: 'UTC', dayCutoffHour: 0 }));
+    const service = new HamwheelService(
+      repo,
+      createDefaultConfig({
+        deviceTokens: { 'wheel-01': 'tok-1' },
+        timezone: 'UTC',
+        dayCutoffHour: 0,
+        warmupDays: 3,
+        minCoverageBins: 1,
+      }),
+    );
+
+    const nowMs = Date.UTC(2026, 11, 8, 12, 0, 0);
+    const winDec07 = getLogicalDayWindow('2026-12-07', 'UTC', 0);
+
+    // 1(B): Before cron, ingest 100 rev on 2026-12-07 -> getSummary and getActivityTrend match (61.26 m)
+    await repo.ingestBinsBatch({
+      device: {
+        deviceId: 'wheel-01',
+        trackDiameterMm: 195,
+        timezone: 'UTC',
+        dayCutoffHour: 0,
+        seq: 1,
+        recvTs: Math.floor(nowMs / 1000),
+      },
+      bins: [
+        {
+          deviceId: 'wheel-01',
+          binEndTs: winDec07.startTs + 60,
+          rev: 100,
+          minDtMs: 400,
+        },
+      ],
+    });
+
+    const preCronSummary = await service.getSummary({ deviceId: 'wheel-01' }, nowMs);
+    const preCronTrend = await service.getActivityTrend({ deviceId: 'wheel-01', days: 1 }, nowMs);
+    expect(preCronSummary.metrics.distance_m).toBe(61.26);
+    expect(preCronTrend.totals.days_with_data).toBe(1);
+    expect(preCronTrend.totals.distance_m).toBe(61.26);
+    expect(preCronTrend.median_distance_m).toBe(61.26);
+    expect(preCronTrend.days[0].distance_m).toBe(61.26);
+
+    // 1(A): Run cron on unobserved 2026-12-06 (0 bins) and observed 2026-12-07 (1 bin, 100 rev)
+    await service.runDailyCron({ day: '2026-12-06', nowMs });
+    await service.runDailyCron({ day: '2026-12-07', nowMs });
+
+    const utc2d = await service.getActivityTrend({ deviceId: 'wheel-01', days: 2 }, nowMs);
+    const etcUtc2d = await service.getActivityTrend(
+      { deviceId: 'wheel-01', days: 2, timezone: 'Etc/UTC' },
+      nowMs,
+    );
+    expect(utc2d.totals).toEqual({ distance_m: 61.26, active_minutes: 1, days_with_data: 1 });
+    expect(utc2d.median_distance_m).toBe(61.26);
+    expect(utc2d.days.map((d) => d.day)).toEqual(['2026-12-07']);
+    expect(etcUtc2d.totals).toEqual(utc2d.totals);
+    expect(etcUtc2d.median_distance_m).toBe(utc2d.median_distance_m);
+    expect(etcUtc2d.days).toEqual(utc2d.days);
+
+    // 1(A'): Observed 0-rev bin on 2026-12-06 must be retained both before and after cron
+    const winDec06 = getLogicalDayWindow('2026-12-06', 'UTC', 0);
+    await repo.ingestBinsBatch({
+      device: {
+        deviceId: 'wheel-01',
+        trackDiameterMm: 195,
+        timezone: 'UTC',
+        dayCutoffHour: 0,
+        seq: 2,
+        recvTs: Math.floor(nowMs / 1000),
+      },
+      bins: [
+        {
+          deviceId: 'wheel-01',
+          binEndTs: winDec06.startTs + 60,
+          rev: 0,
+          minDtMs: null,
+        },
+      ],
+    });
+    // Clear 2026-12-06 cron summary by running cron on 2026-12-06 again only after testing pre-cron behavior on a fresh day 2026-12-05
+    const winDec05 = getLogicalDayWindow('2026-12-05', 'UTC', 0);
+    await repo.ingestBinsBatch({
+      device: {
+        deviceId: 'wheel-01',
+        trackDiameterMm: 195,
+        timezone: 'UTC',
+        dayCutoffHour: 0,
+        seq: 3,
+        recvTs: Math.floor(nowMs / 1000),
+      },
+      bins: [
+        {
+          deviceId: 'wheel-01',
+          binEndTs: winDec05.startTs + 60,
+          rev: 0,
+          minDtMs: null,
+        },
+      ],
+    });
+    await service.runDailyCron({ day: '2026-12-06', nowMs });
+
+    // 3 days (2026-12-05 un-cronned 0-rev bin, 2026-12-06 cronned 0-rev bin, 2026-12-07 cronned 100-rev bin)
+    const threeDaysUtc = await service.getActivityTrend({ deviceId: 'wheel-01', days: 3 }, nowMs);
+    const threeDaysEtc = await service.getActivityTrend(
+      { deviceId: 'wheel-01', days: 3, timezone: 'Etc/UTC' },
+      nowMs,
+    );
+    expect(threeDaysUtc.totals.days_with_data).toBe(3);
+    expect(threeDaysUtc.days.map((d) => [d.day, d.distance_m])).toEqual([
+      ['2026-12-05', 0],
+      ['2026-12-06', 0],
+      ['2026-12-07', 61.26],
+    ]);
+    expect(threeDaysUtc.median_distance_m).toBe(0);
+    expect(threeDaysEtc.days).toEqual(threeDaysUtc.days);
+    expect(threeDaysEtc.totals).toEqual(threeDaysUtc.totals);
+    expect(threeDaysEtc.median_distance_m).toBe(threeDaysUtc.median_distance_m);
+
+    // 2 days (2026-12-06 0-rev observed + 2026-12-07 100-rev) -> median 30.63 in both UTC and Etc/UTC
+    const twoDaysUtc = await service.getActivityTrend({ deviceId: 'wheel-01', days: 2 }, nowMs);
+    const twoDaysEtc = await service.getActivityTrend(
+      { deviceId: 'wheel-01', days: 2, timezone: 'Etc/UTC' },
+      nowMs,
+    );
+    expect(twoDaysUtc.totals.days_with_data).toBe(2);
+    expect(twoDaysUtc.median_distance_m).toBe(30.63);
+    expect(twoDaysEtc.totals).toEqual(twoDaysUtc.totals);
+    expect(twoDaysEtc.median_distance_m).toBe(30.63);
+  });
+
+  it('prefers persisted daily_summaries while supplementing un-cronned days with baseline parity against getSummary', async () => {
+    const repo = new InMemoryTelemetryRepository();
+    repo.seedDevice(makeDevice({ deviceId: 'wheel-01', timezone: 'UTC', dayCutoffHour: 0 }));
+    const service = new HamwheelService(
+      repo,
+      createDefaultConfig({
+        timezone: 'UTC',
+        dayCutoffHour: 0,
+        warmupDays: 3,
+        minCoverageBins: 1,
+      }),
+    );
+
+    const nowMs = Date.UTC(2026, 11, 8, 12, 0, 0);
+    // Stored summaries for 2026-12-04..2026-12-06 (binCount >= 1) and unobserved 2026-12-03 (binCount: 0)
+    await repo.upsertDailySummary(makeSummary({ day: '2026-12-03', totalRev: 0, distanceM: 0, activeMinutes: 0, sessionCount: 0, maxSpeedMps: null, binCount: 0 }));
+    await repo.upsertDailySummary(makeSummary({ day: '2026-12-04', distanceM: 100, binCount: 10 }));
+    await repo.upsertDailySummary(makeSummary({ day: '2026-12-05', distanceM: 100, binCount: 10 }));
+    await repo.upsertDailySummary(makeSummary({ day: '2026-12-06', distanceM: 100, binCount: 10 }));
+
+    // Un-cronned raw bin for 2026-12-07 (~61.26 m)
+    const winDec07 = getLogicalDayWindow('2026-12-07', 'UTC', 0);
+    await repo.ingestBinsBatch({
+      device: {
+        deviceId: 'wheel-01',
+        trackDiameterMm: 195,
+        timezone: 'UTC',
+        dayCutoffHour: 0,
+        seq: 1,
+        recvTs: Math.floor(nowMs / 1000),
+      },
+      bins: [
+        {
+          deviceId: 'wheel-01',
+          binEndTs: winDec07.startTs + 60,
+          rev: 100,
+          minDtMs: 400,
+        },
+      ],
+    });
+
+    const summaryDec07 = await service.getSummary({ deviceId: 'wheel-01', day: '2026-12-07' }, nowMs);
+    const trend = await service.getActivityTrend({ deviceId: 'wheel-01', days: 5 }, nowMs);
+
+    expect(trend.days.map((d) => d.day)).toEqual([
+      '2026-12-04',
+      '2026-12-05',
+      '2026-12-06',
+      '2026-12-07',
+    ]);
+    expect(trend.days[0].distance_m).toBe(100);
+    expect(trend.days[3].distance_m).toBe(summaryDec07.metrics.distance_m);
+    expect(trend.days[3].vs_median_7d_pct).toBe(summaryDec07.metrics.vs_median_7d_pct);
+    expect(trend.days[3].alert_codes).toEqual(summaryDec07.alerts.map((a) => a.code));
+  });
 });
 
 describe('GET /api/v1/trend route', () => {
@@ -333,9 +521,10 @@ describe('GET /api/v1/trend route', () => {
     const service = new HamwheelService(repo, config);
     mockRuntime = { config, service };
 
-    // Unauthenticated -> 401
+    // Unauthenticated -> 401 with Cache-Control: private, no-store
     const unauth = await callTrendHandler(new Request('http://localhost/api/v1/trend'));
     expect(unauth.status).toBe(401);
+    expect(unauth.headers.get('cache-control')).toBe('private, no-store');
 
     // Bearer auth -> 200 with Cache-Control: private, no-store
     const authedBearer = await callTrendHandler(
@@ -366,15 +555,17 @@ describe('GET /api/v1/trend route', () => {
         }),
       );
       expect(badRes.status).toBe(400);
+      expect(badRes.headers.get('cache-control')).toBe('private, no-store');
     }
 
-    // Invalid tz -> 400, missing device_id -> 404
+    // Invalid tz -> 400, missing device_id -> 404 (all with Cache-Control: private, no-store)
     const badTz = await callTrendHandler(
       new Request('http://localhost/api/v1/trend?tz=Not/ATimezone', {
         headers: { Authorization: 'Bearer viewer-secret' },
       }),
     );
     expect(badTz.status).toBe(400);
+    expect(badTz.headers.get('cache-control')).toBe('private, no-store');
 
     const missingDev = await callTrendHandler(
       new Request('http://localhost/api/v1/trend?device_id=unknown-dev', {
@@ -382,6 +573,7 @@ describe('GET /api/v1/trend route', () => {
       }),
     );
     expect(missingDev.status).toBe(404);
+    expect(missingDev.headers.get('cache-control')).toBe('private, no-store');
   });
 
   it('allows unauthenticated access in dev-open mode when VIEWER_TOKEN is unset', async () => {

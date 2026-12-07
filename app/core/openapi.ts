@@ -223,7 +223,14 @@ export function buildOpenApiDocument(serverUrl: string): Record<string, unknown>
             id: { type: ['string', 'number'] },
             method: {
               type: 'string',
-              enum: ['initialize', 'notifications/initialized', 'ping', 'tools/list', 'tools/call'],
+              enum: [
+                'initialize',
+                'notifications/initialized',
+                'notifications/cancelled',
+                'ping',
+                'tools/list',
+                'tools/call',
+              ],
             },
             params: { type: 'object', additionalProperties: true },
           },
@@ -375,7 +382,7 @@ export function buildOpenApiDocument(serverUrl: string): Record<string, unknown>
           operationId: 'postMcpJsonRpc',
           summary: 'Stateless read-only Remote MCP JSON-RPC 2.0 endpoint',
           description:
-            'Supports initialize, notifications/initialized, ping, tools/list, and tools/call (Bearer token authentication only; cookies are ignored).',
+            'Supports initialize, notifications/initialized, notifications/cancelled, ping, tools/list, and tools/call (Bearer token authentication only; cookies are ignored).',
           security: [{ bearerAuth: [] }],
           requestBody: {
             required: true,

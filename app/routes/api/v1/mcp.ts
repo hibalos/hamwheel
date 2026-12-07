@@ -1,6 +1,10 @@
 import { defineHandler } from 'void';
 import { requireViewerAuth } from '../../../core/auth.js';
-import { handleMcpMessage, MCP_MAX_BODY_BYTES } from '../../../core/mcp.js';
+import {
+  handleMcpMessage,
+  MCP_MAX_BODY_BYTES,
+  MCP_SUPPORTED_PROTOCOL_VERSIONS,
+} from '../../../core/mcp.js';
 import { DomainError } from '../../../core/types.js';
 import { errorResponse, readJsonBodyWithLimit } from '../../../lib/http.js';
 import { createRuntime } from '../../../lib/runtime.js';
@@ -45,6 +49,24 @@ export const POST = defineHandler(async (c) => {
 
     const { config, service } = createRuntime();
     requireViewerAuth(c.req.header('authorization'), null, config.viewerToken);
+
+    const protocolVersionHeader = c.req.header('mcp-protocol-version');
+    if (
+      protocolVersionHeader !== undefined &&
+      !MCP_SUPPORTED_PROTOCOL_VERSIONS.has(protocolVersionHeader.trim())
+    ) {
+      return withNoStore(
+        Response.json(
+          {
+            error: {
+              code: 'VALIDATION_ERROR',
+              message: 'Unsupported MCP-Protocol-Version header',
+            },
+          },
+          { status: 400 },
+        ),
+      );
+    }
 
     let parsedBody: unknown;
     try {
