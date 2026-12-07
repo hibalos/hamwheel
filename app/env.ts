@@ -28,8 +28,10 @@ export default defineEnv({
   // Generic Webhook notifications (optional)
   WEBHOOK_URL: string().optional(),
   WEBHOOK_FORMAT: oneOf(['json', 'discord', 'slack', 'ntfy'] as const).default('json'),
+  WEBHOOK_LANG: oneOf(['en', 'ja'] as const).default('en'),
   WEBHOOK_AUTH_TOKEN: string().optional(),
   WEBHOOK_EXTRA_HEADER: string().optional(),
+  WEBHOOK_SIGNING_SECRET: string().optional(),
 
   // Optional OpenAI-compatible LLM one-liner (default OFF)
   LLM_ENABLED: boolean().default(false),

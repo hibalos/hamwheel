@@ -1,7 +1,7 @@
 import { env } from 'void/env';
 import { parseDeviceTokens } from '../core/auth.js';
 import { HamwheelService } from '../core/service.js';
-import { createDefaultConfig, type AppConfig, type WebhookFormat } from '../core/types.js';
+import { createDefaultConfig, type AppConfig, type WebhookFormat, type WebhookLang } from '../core/types.js';
 import { VoidD1TelemetryRepository } from '../repositories/d1-void.js';
 
 export function loadRuntimeConfig(): AppConfig {
@@ -26,8 +26,10 @@ export function loadRuntimeConfig(): AppConfig {
     quietHoursEnd: env.QUIET_HOURS_END,
     webhookUrl: env.WEBHOOK_URL,
     webhookFormat: env.WEBHOOK_FORMAT as WebhookFormat,
+    webhookLang: env.WEBHOOK_LANG as WebhookLang,
     webhookAuthToken: env.WEBHOOK_AUTH_TOKEN,
     webhookExtraHeader: env.WEBHOOK_EXTRA_HEADER,
+    webhookSigningSecret: env.WEBHOOK_SIGNING_SECRET,
     llmEnabled: env.LLM_ENABLED,
     llmApiBaseUrl: env.LLM_API_BASE_URL,
     llmApiKey: env.LLM_API_KEY,

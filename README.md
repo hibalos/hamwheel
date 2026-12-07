@@ -50,7 +50,7 @@ flowchart TB
     end
 
     subgraph Cloud["Backend: Cloudflare Void App (app/)"]
-        API["API Routes\nPOST /api/v1/bins, /pulses\nGET /api/v1/summary, /health"]
+        API["API Routes\nPOST /api/v1/bins, /pulses, /mcp\nGET /api/v1/summary, /trend, /health, /openapi.json"]
         UI["Reusable SSR Dashboard\nGET / (@ui-sdk/react, cn, Tailwind v4)"]
         CRON["Daily Cron + /api/v1/internal/cron\nRollup, Alerts, Webhook, 90d Purge"]
         CORE["Pure TS Core (app/core/)\nFramework-free domain logic"]
@@ -125,18 +125,24 @@ All mechanical parts are parametric OpenSCAD models, oriented flat on `Z = 0`, *
 
 ---
 
-## Generic Webhook & Optional LLM Setup
+## Generic Webhook, Agent API & Optional LLM Setup
 
 Hamwheel never hardcodes a single chat service. Configure notifications via environment secrets (e.g., `pnpm exec void secret put` in production or `app/.env` locally from `app/env.sample` — never committed to git):
 
 - `WEBHOOK_URL`: Destination endpoint (omit to disable notifications).
 - `WEBHOOK_FORMAT`: `json` (default), `discord`, `slack`, or `ntfy`.
+- `WEBHOOK_LANG`: `en` (default) or `ja` for Japanese webhook summaries, alerts, and disclaimers (`ntfy` `Title` header remains ASCII-safe).
 - `WEBHOOK_AUTH_TOKEN`: Optional `Authorization: Bearer <token>`.
 - `WEBHOOK_EXTRA_HEADER`: Optional custom header (for example `X-Automation-Key:<token>` for Grok Bot routines).
+- `WEBHOOK_SIGNING_SECRET`: Optional HMAC-SHA256 secret; attaches `X-Hamwheel-Timestamp` and `X-Hamwheel-Signature` (`sha256=<hex>`) over `${timestamp}.${body}` (test locally with `python3 tests/mocks/webhook_mock.py --verify-secret <secret>`).
 - `TIMEZONE` / `DAY_CUTOFF_HOUR`: Defaults to `UTC` / `0` (all-day `00:00 → 24:00` window; optionally set `DAY_CUTOFF_HOUR=12` if you prefer noon-to-noon nocturnal grouping, and set e.g. `TIMEZONE=Asia/Tokyo`).
+- **Read-only Agent / Bot API**:
+  - `POST /api/v1/mcp`: Read-only MCP endpoint exposing `get_device_health`, `get_daily_summary`, and `get_activity_trend` (requires `Authorization: Bearer <VIEWER_TOKEN>` when `VIEWER_TOKEN` is set — viewer cookies are not accepted; open in local dev when unset).
+  - `GET /api/v1/trend`: Multi-day activity trend endpoint (accepts Bearer token or viewer cookie when `VIEWER_TOKEN` is set; open in local dev when unset).
+  - `GET /api/v1/openapi.json`: Always public (no authentication required); documents the 4 read-only agent endpoints (`/api/v1/health`, `/api/v1/summary`, `/api/v1/trend`, `/api/v1/mcp`).
 - **Optional LLM one-liner (`LLM_ENABLED=false` by default)**: Point `LLM_API_BASE_URL`, `LLM_API_KEY`, and `LLM_MODEL` at any OpenAI-compatible API; failures gracefully fall back to `summary_text = null`.
 
-See `examples/` for copy-paste webhook recipes (Discord, Slack, ntfy, and Grok Bot).
+See [`examples/webhooks.md`](examples/webhooks.md) for webhook recipes (Discord, Slack, ntfy, HMAC verification) and [`examples/agents.md`](examples/agents.md) for MCP client, OpenAPI, and Grok Bot integration guides.
 
 ---
 
@@ -147,7 +153,7 @@ hamwheel/
 ├─ app/                  # Cloudflare Void backend (pure TS app/core/, D1 schema, API, cron, reusable @ui-sdk/react + Tailwind UI in app/ui/)
 ├─ cad/                  # Parametric OpenSCAD parts (Bambu A1 mini <= 180 mm, support-free)
 ├─ docs/                 # Animal safety guide (safety.md), dashboard screenshots (images/) & specs
-├─ examples/             # Generic webhook & automation setup recipes
+├─ examples/             # Generic webhook, MCP client, Grok Bot & agent setup recipes
 ├─ firmware/
 │  ├─ pulsecore/         # Hardware-free C++17 debounce, 60s binning & ring-buffer library + tests
 │  ├─ esp32-m5atom/      # Primary PlatformIO firmware for M5Stack ATOM Lite + M5 Hall Unit

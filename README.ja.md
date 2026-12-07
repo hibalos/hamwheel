@@ -50,7 +50,7 @@ flowchart TB
     end
 
     subgraph Cloud["バックエンド: Cloudflare Void アプリ (app/)"]
-        API["API ルート\nPOST /api/v1/bins, /pulses\nGET /api/v1/summary, /health"]
+        API["API ルート\nPOST /api/v1/bins, /pulses, /mcp\nGET /api/v1/summary, /trend, /health, /openapi.json"]
         UI["再利用可能 SSR ダッシュボード\nGET / (@ui-sdk/react, cn, Tailwind v4)"]
         CRON["日次 Cron + /api/v1/internal/cron\n日次集計・アラート・Webhook・90日パージ"]
         CORE["純粋 TS コア (app/core/)\nフレームワーク非依存ドメインロジック"]
@@ -125,18 +125,24 @@ Node.js 24.22+（または 26.12+）・pnpm 10+・Python 3.11+ があれば、2 
 
 ---
 
-## 汎用 Webhook・任意 LLM 連携
+## 汎用 Webhook・エージェント API・任意 LLM 連携
 
 特定のチャット基盤に依存しない設計です。シークレットは環境変数（本番は `pnpm exec void secret put`、ローカルは `app/env.sample` をコピーした `app/.env`、Git 管理対象外）で設定します。
 
 - `WEBHOOK_URL`: 通知先 URL（未設定なら通知をスキップ）
 - `WEBHOOK_FORMAT`: `json`（標準）/ `discord` / `slack` / `ntfy`
+- `WEBHOOK_LANG`: `en`（標準）/ `ja`（日本語のサマリー・アラート・免責文を配信、`ntfy` の `Title` ヘッダーは ASCII 維持）
 - `WEBHOOK_AUTH_TOKEN`: 任意の `Authorization: Bearer <token>`
 - `WEBHOOK_EXTRA_HEADER`: 任意の追加ヘッダー（例: Grok Bot ルーチン向けの `X-Automation-Key:<token>`）
+- `WEBHOOK_SIGNING_SECRET`: 任意の HMAC-SHA256 署名鍵。設定時は `${timestamp}.${body}` に対する `X-Hamwheel-Timestamp` と `X-Hamwheel-Signature`（`sha256=<hex>`）を付与（ローカル確認は `python3 tests/mocks/webhook_mock.py --verify-secret <secret>`）
 - `TIMEZONE` / `DAY_CUTOFF_HOUR`: 初期値は `UTC` / `0`（一日中 `00:00 → 24:00` の集計。夜行性向けに正午区切りにしたい場合は `DAY_CUTOFF_HOUR=12`、日本時間なら `TIMEZONE=Asia/Tokyo` 等に変更可能）
+- **読み取り専用エージェント / Bot API**:
+  - `POST /api/v1/mcp`: 読み取り専用 MCP エンドポイント（`get_device_health` / `get_daily_summary` / `get_activity_trend` の 3 ツール）。`VIEWER_TOKEN` 設定時は **Bearer 認証専用**（閲覧用 Cookie 不可）、未設定時はローカル開発用に開放。
+  - `GET /api/v1/trend`: 複数日の活動量トレンド取得 API（`VIEWER_TOKEN` 設定時は Bearer 認証または閲覧用 Cookie、未設定時はローカル開発用に開放）。
+  - `GET /api/v1/openapi.json`: 常に公開（認証不要）。エージェント向け読み取り専用 4 エンドポイント（`/api/v1/health`, `/api/v1/summary`, `/api/v1/trend`, `/api/v1/mcp`）のスキーマを配信。
 - **任意 LLM ひとこと要約（`LLM_ENABLED=false` が初期値）**: `LLM_API_BASE_URL`・`LLM_API_KEY`・`LLM_MODEL` を任意の OpenAI 互換 API に向けて有効化できます。失敗しても `summary_text = null` として集計保存・Webhook 配信は継続します。
 
-Discord / Slack / ntfy / Grok Bot の具体的な設定例は `examples/` をご覧ください。
+Discord / Slack / ntfy / 署名検証の具体例は [`examples/webhooks.md`](examples/webhooks.md)、MCP クライアント・OpenAPI・Grok Bot 連携手順は [`examples/agents.md`](examples/agents.md) をご覧ください。
 
 ---
 
@@ -147,7 +153,7 @@ hamwheel/
 ├─ app/                  # Cloudflare Void バックエンド（純粋 TS app/core/、D1 スキーマ、API、Cron、再利用可能 @ui-sdk/react + Tailwind UI app/ui/）
 ├─ cad/                  # パラメトリック OpenSCAD パーツ（Bambu A1 mini <= 180 mm・サポート不要）
 ├─ docs/                 # 動物安全ガイド（safety.md）・ダッシュボード画像（images/）・設計書
-├─ examples/             # 汎用 Webhook・自動化連携の設定レシピ
+├─ examples/             # 汎用 Webhook・MCP クライアント・Grok Bot・エージェント連携レシピ
 ├─ firmware/
 │  ├─ pulsecore/         # ハードウェア非依存 C++17 デバウンス・60 秒ビン集計・リングバッファ + テスト
 │  ├─ esp32-m5atom/      # 第一推奨 PlatformIO ファームウェア（M5Stack ATOM Lite + M5 Hall Unit）

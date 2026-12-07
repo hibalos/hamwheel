@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
+import hmac
 import io
 import json
 import math
@@ -20,7 +22,12 @@ from pathlib import Path
 from typing import Any
 
 from tests.golden.generate_golden import GOLDEN_DIR, GOLDEN_PRESETS, render_golden_json
-from tests.mocks.webhook_mock import WebhookMockServer
+from tests.mocks.webhook_mock import (
+    WebhookMockServer,
+    build_parser,
+    main as mock_main,
+    verify_webhook_signature,
+)
 from tools.check_secrets_policy import run_policy_checks
 from tools.sim.aggregator import DEBOUNCE_MS, BinRecord, PulseAggregator
 from tools.sim.cli import main as sim_main
@@ -536,9 +543,246 @@ class WebhookMockAndPolicyTests(unittest.TestCase):
                 self.assertEqual(rec["path"], "/hook")
                 self.assertEqual(rec["headers"]["x-automation-key"], "test-key")
                 self.assertEqual(rec["body_json"]["alerts"], ["low_activity"])
+                self.assertIsNone(rec["signature_valid"])
                 self.assertTrue(log_file.is_file())
                 logged = json.loads(log_file.read_text(encoding="utf-8").strip())
                 self.assertEqual(logged["status_returned"], 503)
+                self.assertIsNone(logged["signature_valid"])
+
+    def _post_webhook(
+        self, url: str, body: bytes, headers: dict[str, str] | None = None
+    ) -> tuple[int, dict[str, Any]]:
+        hdrs = {"Content-Type": "application/json"}
+        if headers:
+            hdrs.update(headers)
+        req = urllib.request.Request(url, data=body, headers=hdrs, method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=5.0) as resp:
+                return resp.status, json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as err:
+            try:
+                payload = json.loads(err.read().decode("utf-8"))
+                return err.code, payload
+            finally:
+                err.close()
+
+    @staticmethod
+    def _sign_body(secret: str, ts_sec: int, raw_body: bytes) -> str:
+        msg = f"{ts_sec}.".encode("utf-8") + raw_body
+        digest = hmac.new(secret.encode("utf-8"), msg, hashlib.sha256).hexdigest()
+        return f"sha256={digest}"
+
+    def test_verify_webhook_signature_reference_vectors_and_edge_cases(self) -> None:
+        self.assertTrue(
+            verify_webhook_signature(
+                "test-signing-secret",
+                "1765195500",
+                "sha256=136d9162031f9fc0a35d63afdd3e0eb508f48bf550be255c82e65c035b8aa761",
+                b'{"event":"daily_summary"}',
+                now_sec=1765195500,
+                tolerance_sec=300,
+            )
+        )
+        self.assertTrue(
+            verify_webhook_signature(
+                "test-signing-secret",
+                "1765195500",
+                "sha256=4afaf65812f4089effe0749d6dca74cc7c3bb061acef8bb743d2598ba38d5909",
+                '{"device_label":"もち","text":"走行距離: 2524.0 m"}'.encode("utf-8"),
+                now_sec=1765195500,
+                tolerance_sec=300,
+            )
+        )
+        # Non-digit / negative / float / underscore timestamps and malformed signatures must fail cleanly.
+        for bad_ts in ("not-a-number", "-5", "1765195500.5", "1765_195500", ""):
+            self.assertFalse(
+                verify_webhook_signature(
+                    "test-signing-secret",
+                    bad_ts,
+                    "sha256=" + "0" * 64,
+                    b"{}",
+                    now_sec=1765195500,
+                )
+            )
+        self.assertFalse(
+            verify_webhook_signature(
+                "test-signing-secret",
+                "1765195500",
+                "136d9162031f9fc0a35d63afdd3e0eb508f48bf550be255c82e65c035b8aa761",  # missing sha256=
+                b'{"event":"daily_summary"}',
+                now_sec=1765195500,
+            )
+        )
+
+    def test_webhook_mock_hmac_verification_accepts_valid_and_rejects_tampered_missing_expired(self) -> None:
+        secret = "test-signing-secret"
+        with WebhookMockServer(verify_secret=secret, verify_tolerance_sec=300, quiet=True) as srv:
+            now_sec = int(time.time())
+
+            # 1. Valid ASCII payload -> 200
+            ascii_body = b'{"event":"daily_summary","device_id":"sim-01"}'
+            status, payload = self._post_webhook(
+                f"{srv.url}/webhook",
+                ascii_body,
+                {
+                    "X-Hamwheel-Timestamp": str(now_sec),
+                    "X-Hamwheel-Signature": self._sign_body(secret, now_sec, ascii_body),
+                },
+            )
+            self.assertEqual(status, 200)
+            self.assertEqual(payload, {"ok": True, "received": True})
+            self.assertTrue(srv.requests[-1]["signature_valid"])
+            self.assertEqual(srv.requests[-1]["status_returned"], 200)
+
+            # 2. Valid Japanese multi-byte UTF-8 payload -> 200
+            ja_body = json.dumps(
+                {"device_label": "もち", "text": "走行距離: 2524.0 m"}, ensure_ascii=False
+            ).encode("utf-8")
+            status, payload = self._post_webhook(
+                f"{srv.url}/webhook",
+                ja_body,
+                {
+                    "X-Hamwheel-Timestamp": str(now_sec),
+                    "X-Hamwheel-Signature": self._sign_body(secret, now_sec, ja_body),
+                },
+            )
+            self.assertEqual(status, 200)
+            self.assertTrue(srv.requests[-1]["signature_valid"])
+
+            # 3. Tampered body -> 401
+            sig_for_original = self._sign_body(secret, now_sec, ascii_body)
+            status, payload = self._post_webhook(
+                f"{srv.url}/webhook",
+                b'{"event":"daily_summary","device_id":"tampered"}',
+                {
+                    "X-Hamwheel-Timestamp": str(now_sec),
+                    "X-Hamwheel-Signature": sig_for_original,
+                },
+            )
+            self.assertEqual(status, 401)
+            self.assertEqual(payload, {"ok": False, "error": "invalid_signature"})
+            self.assertIs(srv.requests[-1]["signature_valid"], False)
+            self.assertEqual(srv.requests[-1]["status_returned"], 401)
+
+            # 4. Missing signature or timestamp headers -> 401
+            for hdrs in (
+                {},
+                {"X-Hamwheel-Timestamp": str(now_sec)},
+                {"X-Hamwheel-Signature": sig_for_original},
+            ):
+                status, payload = self._post_webhook(f"{srv.url}/webhook", ascii_body, hdrs)
+                self.assertEqual(status, 401)
+                self.assertEqual(payload, {"ok": False, "error": "invalid_signature"})
+                self.assertIs(srv.requests[-1]["signature_valid"], False)
+
+            # 5. Timestamp outside tolerance window (301s old and 301s ahead) -> 401
+            for expired_ts in (now_sec - 301, now_sec + 301):
+                status, payload = self._post_webhook(
+                    f"{srv.url}/webhook",
+                    ascii_body,
+                    {
+                        "X-Hamwheel-Timestamp": str(expired_ts),
+                        "X-Hamwheel-Signature": self._sign_body(secret, expired_ts, ascii_body),
+                    },
+                )
+                self.assertEqual(status, 401)
+                self.assertEqual(payload, {"ok": False, "error": "invalid_signature"})
+                self.assertIs(srv.requests[-1]["signature_valid"], False)
+
+    def test_webhook_mock_cli_parser_verify_options(self) -> None:
+        defaults = build_parser().parse_args([])
+        self.assertIsNone(defaults.verify_secret)
+        self.assertEqual(defaults.verify_tolerance_sec, 300)
+
+        custom = build_parser().parse_args(
+            ["--verify-secret", "cli-secret", "--verify-tolerance-sec", "120"]
+        )
+        self.assertEqual(custom.verify_secret, "cli-secret")
+        self.assertEqual(custom.verify_tolerance_sec, 120)
+
+    def test_webhook_mock_padded_secret_uses_raw_untrimmed_bytes(self) -> None:
+        padded_secret = "  padded-secret  "
+        self.assertTrue(
+            verify_webhook_signature(
+                padded_secret,
+                "1765195500",
+                "sha256=a3332daa715e36f6671e0df167d96073863be68738c8ce4c2f8d765d42e8a161",
+                b'{"event":"daily_summary"}',
+                now_sec=1765195500,
+            )
+        )
+        with WebhookMockServer(verify_secret=padded_secret, verify_tolerance_sec=300, quiet=True) as srv:
+            now_sec = int(time.time())
+            body = b'{"event":"daily_summary"}'
+            # Untrimmed secret succeeds (200)
+            status, payload = self._post_webhook(
+                f"{srv.url}/webhook",
+                body,
+                {
+                    "X-Hamwheel-Timestamp": str(now_sec),
+                    "X-Hamwheel-Signature": self._sign_body(padded_secret, now_sec, body),
+                },
+            )
+            self.assertEqual(status, 200)
+            self.assertEqual(payload, {"ok": True, "received": True})
+            self.assertIs(srv.requests[-1]["signature_valid"], True)
+
+            # Trimmed secret must NOT verify against padded secret (401)
+            status, payload = self._post_webhook(
+                f"{srv.url}/webhook",
+                body,
+                {
+                    "X-Hamwheel-Timestamp": str(now_sec),
+                    "X-Hamwheel-Signature": self._sign_body(padded_secret.strip(), now_sec, body),
+                },
+            )
+            self.assertEqual(status, 401)
+            self.assertEqual(payload, {"ok": False, "error": "invalid_signature"})
+            self.assertIs(srv.requests[-1]["signature_valid"], False)
+
+    def test_webhook_mock_rejects_explicit_empty_or_whitespace_verify_secret(self) -> None:
+        for blank in ("", "   ", "\t\n"):
+            with self.assertRaises(ValueError):
+                WebhookMockServer(verify_secret=blank)
+            with contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit) as parse_ctx:
+                    build_parser().parse_args(["--verify-secret", blank])
+                self.assertEqual(parse_ctx.exception.code, 2)
+                with self.assertRaises(SystemExit) as main_ctx:
+                    mock_main(["--verify-secret", blank])
+                self.assertEqual(main_ctx.exception.code, 2)
+
+        # Omitting verify_secret (None) stays in unverified compatibility mode
+        with WebhookMockServer(verify_secret=None, quiet=True) as srv:
+            status, payload = self._post_webhook(f"{srv.url}/webhook", b'{"event":"daily_summary"}')
+            self.assertEqual(status, 200)
+            self.assertEqual(payload, {"ok": True, "received": True})
+            self.assertIsNone(srv.requests[-1]["signature_valid"])
+
+    def test_webhook_mock_handles_huge_5000_digit_timestamp_without_500(self) -> None:
+        huge_ts = "9" * 5000
+        self.assertFalse(
+            verify_webhook_signature(
+                "test-signing-secret",
+                huge_ts,
+                "sha256=" + "0" * 64,
+                b'{"event":"daily_summary"}',
+                now_sec=1765195500,
+            )
+        )
+        with WebhookMockServer(verify_secret="test-signing-secret", quiet=True) as srv:
+            status, payload = self._post_webhook(
+                f"{srv.url}/webhook",
+                b'{"event":"daily_summary"}',
+                {
+                    "X-Hamwheel-Timestamp": huge_ts,
+                    "X-Hamwheel-Signature": "sha256=" + "0" * 64,
+                },
+            )
+            self.assertEqual(status, 401)
+            self.assertEqual(payload, {"ok": False, "error": "invalid_signature"})
+            self.assertIs(srv.requests[-1]["signature_valid"], False)
+            self.assertEqual(srv.requests[-1]["status_returned"], 401)
 
     def test_secrets_policy_detects_violations_and_passes_clean_repo(self) -> None:
         clean_gitignore = (
