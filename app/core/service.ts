@@ -33,6 +33,13 @@ import {
   type PulsesIngestResponse,
   type WebhookEventPayload,
 } from './types.js';
+import {
+  buildActivityTrendResponse,
+  toTrendDay,
+  TREND_DEFAULT_DAYS,
+  TREND_MAX_DAYS,
+  type ActivityTrendResponse,
+} from './trend.js';
 import { deliverWebhook, generateLlmSummary, sanitizeUntrustedLabel } from './webhook.js';
 
 function formatDailySummaryResponse(
@@ -263,6 +270,79 @@ export class HamwheelService {
     });
 
     return formatDailySummaryResponse(effectiveDevice, { ...computed.summary, alerts });
+  }
+
+  async getActivityTrend(
+    params: { deviceId?: string; days?: number; timezone?: string } = {},
+    nowMs: number = Date.now(),
+  ): Promise<ActivityTrendResponse> {
+    const days = params.days ?? TREND_DEFAULT_DAYS;
+    if (
+      typeof days !== 'number' ||
+      !Number.isInteger(days) ||
+      days < 1 ||
+      days > TREND_MAX_DAYS
+    ) {
+      throw new DomainError(
+        'VALIDATION_ERROR',
+        400,
+        `days must be an integer between 1 and ${TREND_MAX_DAYS}`,
+      );
+    }
+
+    const trimmedTz = params.timezone?.trim();
+    if (params.timezone !== undefined && !isValidTimeZone(trimmedTz)) {
+      throw new DomainError('VALIDATION_ERROR', 400, `Invalid IANA timezone: ${params.timezone}`);
+    }
+
+    const device = await this.resolveDevice(params.deviceId);
+    if (!device) {
+      throw new DomainError(
+        'NOT_FOUND',
+        404,
+        params.deviceId ? `Device not found: ${params.deviceId}` : 'No registered devices found',
+      );
+    }
+
+    const effectiveTz = trimmedTz ?? device.timezone;
+    const nowSec = Math.floor(nowMs / 1000);
+    const endDay = getPreviousCompletedDay(nowSec, effectiveTz, device.dayCutoffHour);
+    const startDay = addCalendarDays(endDay, -(days - 1));
+
+    let trendDays;
+    if (effectiveTz === device.timezone) {
+      const stored = await this.repo.listRecentDailySummaries(
+        device.deviceId,
+        addCalendarDays(endDay, 1),
+        days,
+      );
+      trendDays = stored
+        .filter((s) => s.day >= startDay && s.day <= endDay)
+        .sort((a, b) => a.day.localeCompare(b.day))
+        .map(toTrendDay);
+    } else {
+      const computed = await this.computeSummariesInTimezone(
+        device,
+        effectiveTz,
+        endDay,
+        days + 7,
+        nowSec,
+      );
+      trendDays = computed
+        .map((entry) => entry.summary)
+        .filter((s) => s.day >= startDay && s.day <= endDay && s.binCount > 0)
+        .sort((a, b) => a.day.localeCompare(b.day))
+        .map(toTrendDay);
+    }
+
+    return buildActivityTrendResponse({
+      deviceId: device.deviceId,
+      timezone: effectiveTz,
+      daysRequested: days,
+      startDay,
+      endDay,
+      days: trendDays,
+    });
   }
 
   async getHealth(authenticated: boolean, nowMs: number = Date.now()): Promise<HealthResponse> {

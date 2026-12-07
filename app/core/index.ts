@@ -7,3 +7,6 @@ export * from './auth.js';
 export * from './webhook.js';
 export * from './repository.js';
 export * from './service.js';
+export * from './trend.js';
+export * from './mcp.js';
+export * from './openapi.js';
