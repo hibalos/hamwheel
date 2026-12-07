@@ -1,0 +1,206 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  hygiene:
+    name: Secrets & Policy Hygiene
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run secrets & TLS policy checks
+        run: python3 tools/check_secrets_policy.py
+
+  backend:
+    name: Backend (Cloudflare Void)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: app/package-lock.json
+      - name: Install dependencies
+        run: npm ci
+      - name: Generate Void types
+        run: npx void prepare
+      - name: Enforce framework-free app/core boundary
+        run: |
+          if grep -rnE "from ['\"](void(/.*)?|drizzle-orm(/.*)?|hono(/.*)?)['\"]" core/; then
+            echo "ERROR: app/core/ must not import from void/*, drizzle-orm, or hono" >&2
+            exit 1
+          fi
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Run unit & golden tests
+        run: npm test
+      - name: Build production Worker bundle
+        run: npm run build
+
+  simulator:
+    name: Python Simulator & Bridge Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run Python unit tests
+        run: python3 -m unittest discover -s tests -v
+
+  pulsecore:
+    name: C++17 PulseCore Unit Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile and run pulsecore tests
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -fno-exceptions -fno-rtti \
+            -Ifirmware/pulsecore/include \
+            firmware/pulsecore/src/pulsecore.cpp \
+            firmware/pulsecore/tests/test_pulsecore.cpp \
+            -o /tmp/test_pulsecore
+          /tmp/test_pulsecore
+
+  cad:
+    name: OpenSCAD Geometry & Build-Volume Check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install OpenSCAD
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends openscad
+      - name: Render presets with --hardwarnings and verify <= 180 mm bed fit
+        run: |
+          python3 - <<'EOF'
+          import json
+          import math
+          import pathlib
+          import struct
+          import subprocess
+          import sys
+          import tempfile
+
+          cad_dir = pathlib.Path("cad")
+          manifest = json.loads((cad_dir / "presets.json").read_text(encoding="utf-8"))
+          max_mm = float(manifest.get("max_build_volume_mm", 180.0))
+          presets = manifest["presets"]
+
+          def format_define(key: str, value) -> str:
+              if isinstance(value, bool):
+                  return f"{key}={'true' if value else 'false'}"
+              if isinstance(value, (int, float)):
+                  return f"{key}={value}"
+              if isinstance(value, str):
+                  escaped = value.replace('"', '\\"')
+                  return f'{key}="{escaped}"'
+              raise TypeError(f"Unsupported preset param type for {key}: {type(value)}")
+
+          def stl_bounds(path: pathlib.Path):
+              data = path.read_bytes()
+              # Check binary STL first: 80-byte header + 4-byte tri count + 50 bytes/tri
+              if len(data) >= 84:
+                  tri_count = struct.unpack_from("<I", data, 80)[0]
+                  if 84 + tri_count * 50 == len(data) and tri_count > 0:
+                      mins = [math.inf, math.inf, math.inf]
+                      maxs = [-math.inf, -math.inf, -math.inf]
+                      offset = 84
+                      for _ in range(tri_count):
+                          vals = struct.unpack_from("<12f", data, offset)
+                          for v in range(3):
+                              x, y, z = vals[3 + v * 3 : 6 + v * 3]
+                              mins[0], maxs[0] = min(mins[0], x), max(maxs[0], x)
+                              mins[1], maxs[1] = min(mins[1], y), max(maxs[1], y)
+                              mins[2], maxs[2] = min(mins[2], z), max(maxs[2], z)
+                          offset += 50
+                      return tri_count, mins, maxs, [maxs[i] - mins[i] for i in range(3)]
+              # Fallback: ASCII STL
+              mins = [math.inf, math.inf, math.inf]
+              maxs = [-math.inf, -math.inf, -math.inf]
+              verts = 0
+              for line in data.decode("utf-8", errors="replace").splitlines():
+                  parts = line.strip().split()
+                  if len(parts) == 4 and parts[0] == "vertex":
+                      x, y, z = float(parts[1]), float(parts[2]), float(parts[3])
+                      mins[0], maxs[0] = min(mins[0], x), max(maxs[0], x)
+                      mins[1], maxs[1] = min(mins[1], y), max(maxs[1], y)
+                      mins[2], maxs[2] = min(mins[2], z), max(maxs[2], z)
+                      verts += 1
+              return verts // 3, mins, maxs, [maxs[i] - mins[i] for i in range(3)]
+
+          with tempfile.TemporaryDirectory() as tmp:
+              tmp_dir = pathlib.Path(tmp)
+              for preset in presets:
+                  name = preset["name"]
+                  scad_path = cad_dir / preset["file"]
+                  out_stl = tmp_dir / f"{name}.stl"
+                  cmd = ["openscad", "--hardwarnings", "-o", str(out_stl)]
+                  for k, v in preset.get("params", {}).items():
+                      cmd.extend(["-D", format_define(k, v)])
+                  cmd.append(str(scad_path))
+                  print(f"Rendering {name}: {' '.join(cmd)}")
+                  res = subprocess.run(cmd, capture_output=True, text=True)
+                  if res.returncode != 0:
+                      print(res.stdout)
+                      print(res.stderr, file=sys.stderr)
+                      sys.exit(res.returncode)
+                  tris, mins, maxs, dims = stl_bounds(out_stl)
+                  print(
+                      f"  OK: {tris} triangles, bbox = {dims[0]:.1f} x {dims[1]:.1f} x {dims[2]:.1f} mm, "
+                      f"min_z = {mins[2]:.3f} mm"
+                  )
+                  if tris == 0:
+                      print(f"  ERROR: Empty STL for {name}", file=sys.stderr)
+                      sys.exit(1)
+                  if max(dims) > max_mm:
+                      print(f"  ERROR: {name} exceeds {max_mm} mm build volume: {dims}", file=sys.stderr)
+                      sys.exit(1)
+                  if abs(mins[2]) > 0.05:
+                      print(f"  ERROR: {name} does not sit flat on Z = 0 (min_z = {mins[2]:.3f} mm)", file=sys.stderr)
+                      sys.exit(1)
+
+              # Negative safety-assert checks: unsafe parameters must fail cleanly
+              negative_cases = [
+                  ("magnet_cap_thin_wall", "magnet_cap.scad", {"wall": 1.5}),
+                  ("cable_guide_short_standoff", "cable_guide.scad", {"standoff_mm": 14.9}),
+              ]
+              for neg_name, neg_file, neg_params in negative_cases:
+                  scad_path = cad_dir / neg_file
+                  out_stl = tmp_dir / f"{neg_name}.stl"
+                  cmd = ["openscad", "--hardwarnings", "-o", str(out_stl)]
+                  for k, v in neg_params.items():
+                      cmd.extend(["-D", format_define(k, v)])
+                  cmd.append(str(scad_path))
+                  print(f"Negative safety check {neg_name}: {' '.join(cmd)}")
+                  res = subprocess.run(cmd, capture_output=True, text=True)
+                  if res.returncode == 0:
+                      print(
+                          f"  ERROR: {neg_name} unexpectedly succeeded with unsafe params {neg_params}",
+                          file=sys.stderr,
+                      )
+                      sys.exit(1)
+                  print(f"  OK: rejected unsafe params as expected (exit {res.returncode})")
+
+          print(
+              f"All {len(presets)} CAD presets rendered cleanly within {max_mm} mm on Z = 0 "
+              f"and {len(negative_cases)} safety-assert negative checks passed."
+          )
+          EOF

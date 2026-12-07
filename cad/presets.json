@@ -1,0 +1,118 @@
+{
+  "schema_version": 1,
+  "max_build_volume_mm": 180.0,
+  "presets": [
+    {
+      "name": "mount_cage_hall",
+      "file": "mount.scad",
+      "description": "External cage-bar mount + 20 mm slide for M5Stack Hall Sensor Unit",
+      "params": {
+        "mount_mode": "cage_bar",
+        "sensor_type": "hall_unit",
+        "part": "both"
+      }
+    },
+    {
+      "name": "mount_stand_reed",
+      "file": "mount.scad",
+      "description": "External wheel-stand mount + 20 mm slide for reed switch",
+      "params": {
+        "mount_mode": "wheel_stand",
+        "sensor_type": "reed",
+        "part": "both"
+      }
+    },
+    {
+      "name": "mount_cage_microbit",
+      "file": "mount.scad",
+      "description": "External cage-bar mount + 20 mm slide for micro:bit V2 bench test",
+      "params": {
+        "mount_mode": "cage_bar",
+        "sensor_type": "microbit",
+        "part": "both"
+      }
+    },
+    {
+      "name": "magnet_cap_pocket_cube",
+      "file": "magnet_cap.scad",
+      "description": "Single 1/8-inch cube magnet outer-wheel cap (bottom pocket + VHB seal)",
+      "params": {
+        "encapsulation_mode": "bottom_pocket",
+        "magnet_shape": "cube",
+        "magnet_size": 3.175,
+        "magnet_h": 3.175,
+        "is_counterweight": false
+      }
+    },
+    {
+      "name": "magnet_cap_pause_cylinder",
+      "file": "magnet_cap.scad",
+      "description": "Single 5x3 mm cylinder magnet cap (embedded pause-at-height print)",
+      "params": {
+        "encapsulation_mode": "embedded_pause",
+        "magnet_shape": "cylinder",
+        "magnet_size": 5.0,
+        "magnet_h": 3.0,
+        "is_counterweight": false
+      }
+    },
+    {
+      "name": "magnet_cap_counterweight",
+      "file": "magnet_cap.scad",
+      "description": "Matching 180-degree dummy counterweight cap (no magnet)",
+      "params": {
+        "encapsulation_mode": "bottom_pocket",
+        "magnet_shape": "cube",
+        "is_counterweight": true
+      }
+    },
+    {
+      "name": "case_atom_only_snap",
+      "file": "case_atom.scad",
+      "description": "Standalone M5Stack ATOM Lite external enclosure with snap-fit lid",
+      "params": {
+        "layout": "atom_only",
+        "lid_type": "snap",
+        "part": "both"
+      }
+    },
+    {
+      "name": "case_atom_combined_m2",
+      "file": "case_atom.scad",
+      "description": "Combined M5Stack ATOM Lite + M5 Hall Unit external enclosure with M2 screw lid",
+      "params": {
+        "layout": "combined",
+        "lid_type": "m2_screw",
+        "part": "both"
+      }
+    },
+    {
+      "name": "case_microbit_clips",
+      "file": "case_microbit.scad",
+      "description": "micro:bit V2 bench-test enclosure with alligator-clip edge cutout",
+      "params": {
+        "edge_access": true,
+        "part": "both"
+      }
+    },
+    {
+      "name": "case_microbit_closed",
+      "file": "case_microbit.scad",
+      "description": "micro:bit V2 bench-test enclosure with closed bottom edge (magnetometer mode)",
+      "params": {
+        "edge_access": false,
+        "part": "both"
+      }
+    },
+    {
+      "name": "cable_guide_default",
+      "file": "cable_guide.scad",
+      "description": "Clip-on dual-bar cage cable standoff (18 mm standoff, 2 snap-in slots)",
+      "params": {
+        "standoff_mm": 18.0,
+        "slot_count": 2,
+        "dual_bar_clip": true
+      }
+    }
+  ]
+}

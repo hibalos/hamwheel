@@ -1,0 +1,8 @@
+{
+  "wifi_ssid": "YOUR_WIFI_SSID",
+  "wifi_pass": "YOUR_WIFI_PASSWORD",
+  "endpoint_url": "https://your-app.workers.dev/api/v1/bins",
+  "device_id": "wheel-01",
+  "device_token": "YOUR_DEVICE_TOKEN",
+  "ca_path": "certs/ca.der"
+}

@@ -1,0 +1,170 @@
+/*
+ * Design tokens for the generic UI primitives.
+ * Light values are the default; dark values apply automatically via
+ * `prefers-color-scheme: dark` unless `<html data-theme="light">` is set,
+ * and always when `<html data-theme="dark">` is set.
+ */
+
+@theme {
+  --color-canvas: var(--ui-canvas);
+  --color-surface: var(--ui-surface);
+  --color-surface-subtle: var(--ui-surface-subtle);
+  --color-border: var(--ui-border);
+  --color-border-strong: var(--ui-border-strong);
+  --color-ink: var(--ui-ink);
+  --color-ink-secondary: var(--ui-ink-secondary);
+  --color-ink-muted: var(--ui-ink-muted);
+  --color-accent: var(--ui-accent);
+  --color-accent-ink: var(--ui-accent-ink);
+  --color-primary: var(--ui-primary);
+  --color-primary-hover: var(--ui-primary-hover);
+  --color-primary-ink: var(--ui-primary-ink);
+  --color-reference: var(--ui-chart-reference);
+  --color-success-bg: var(--ui-success-bg);
+  --color-success-ink: var(--ui-success-ink);
+  --color-warning-bg: var(--ui-warning-bg);
+  --color-warning-border: var(--ui-warning-border);
+  --color-warning-ink: var(--ui-warning-ink);
+  --color-danger-bg: var(--ui-danger-bg);
+  --color-danger-border: var(--ui-danger-border);
+  --color-danger-ink: var(--ui-danger-ink);
+}
+
+:root {
+  color-scheme: light;
+  --ui-canvas: #f8fafc;
+  --ui-surface: #ffffff;
+  --ui-surface-subtle: #f1f5f9;
+  --ui-border: #e2e8f0;
+  --ui-border-strong: #cbd5e1;
+  --ui-ink: #0f172a;
+  --ui-ink-secondary: #334155;
+  --ui-ink-muted: #475569;
+  --ui-accent: #0284c7;
+  --ui-accent-ink: #0369a1;
+  --ui-primary: #0f172a;
+  --ui-primary-hover: #1e293b;
+  --ui-primary-ink: #ffffff;
+  --ui-success-bg: #dcfce7;
+  --ui-success-ink: #166534;
+  --ui-warning-bg: #fff7ed;
+  --ui-warning-border: #f97316;
+  --ui-warning-ink: #9a3412;
+  --ui-danger-bg: #fee2e2;
+  --ui-danger-border: #ef4444;
+  --ui-danger-ink: #991b1b;
+  --ui-chart-axis: #cbd5e1;
+  --ui-chart-bar: #0ea5e9;
+  --ui-chart-bar-highlight: #ea580c;
+  --ui-chart-reference: #0f766e;
+  --ui-chart-label: #0f172a;
+  --ui-chart-label-halo: #ffffff;
+  --ui-chart-muted: #475569;
+  --ui-heat-0: #e2e8f0;
+  --ui-heat-1: #bae6fd;
+  --ui-heat-2: #38bdf8;
+  --ui-heat-3: #0284c7;
+  --ui-heat-4: #075985;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --ui-canvas: #0b1120;
+    --ui-surface: #111827;
+    --ui-surface-subtle: #1e293b;
+    --ui-border: #1f2937;
+    --ui-border-strong: #334155;
+    --ui-ink: #f1f5f9;
+    --ui-ink-secondary: #cbd5e1;
+    --ui-ink-muted: #94a3b8;
+    --ui-accent: #38bdf8;
+    --ui-accent-ink: #7dd3fc;
+    --ui-primary: #e2e8f0;
+    --ui-primary-hover: #f8fafc;
+    --ui-primary-ink: #0f172a;
+    --ui-success-bg: #052e16;
+    --ui-success-ink: #86efac;
+    --ui-warning-bg: #431407;
+    --ui-warning-border: #fb923c;
+    --ui-warning-ink: #fed7aa;
+    --ui-danger-bg: #450a0a;
+    --ui-danger-border: #f87171;
+    --ui-danger-ink: #fecaca;
+    --ui-chart-axis: #334155;
+    --ui-chart-bar: #38bdf8;
+    --ui-chart-bar-highlight: #fb923c;
+    --ui-chart-reference: #2dd4bf;
+    --ui-chart-label: #f1f5f9;
+    --ui-chart-label-halo: #111827;
+    --ui-chart-muted: #94a3b8;
+    --ui-heat-0: #1e293b;
+    --ui-heat-1: #0c4a6e;
+    --ui-heat-2: #0369a1;
+    --ui-heat-3: #0ea5e9;
+    --ui-heat-4: #7dd3fc;
+  }
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --ui-canvas: #0b1120;
+  --ui-surface: #111827;
+  --ui-surface-subtle: #1e293b;
+  --ui-border: #1f2937;
+  --ui-border-strong: #334155;
+  --ui-ink: #f1f5f9;
+  --ui-ink-secondary: #cbd5e1;
+  --ui-ink-muted: #94a3b8;
+  --ui-accent: #38bdf8;
+  --ui-accent-ink: #7dd3fc;
+  --ui-primary: #e2e8f0;
+  --ui-primary-hover: #f8fafc;
+  --ui-primary-ink: #0f172a;
+  --ui-success-bg: #052e16;
+  --ui-success-ink: #86efac;
+  --ui-warning-bg: #431407;
+  --ui-warning-border: #fb923c;
+  --ui-warning-ink: #fed7aa;
+  --ui-danger-bg: #450a0a;
+  --ui-danger-border: #f87171;
+  --ui-danger-ink: #fecaca;
+  --ui-chart-axis: #334155;
+  --ui-chart-bar: #38bdf8;
+  --ui-chart-bar-highlight: #fb923c;
+  --ui-chart-reference: #2dd4bf;
+  --ui-chart-label: #f1f5f9;
+  --ui-chart-label-halo: #111827;
+  --ui-chart-muted: #94a3b8;
+  --ui-heat-0: #1e293b;
+  --ui-heat-1: #0c4a6e;
+  --ui-heat-2: #0369a1;
+  --ui-heat-3: #0ea5e9;
+  --ui-heat-4: #7dd3fc;
+}
+
+/* Script-driven controls are removed (not just disabled) when JavaScript never ran, so they cannot take focus. */
+html:not([data-js="true"]) [data-js-only="true"] {
+  display: none !important;
+}
+
+@layer base {
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Hiragino Sans", "Noto Sans JP", sans-serif;
+    background-color: var(--ui-canvas);
+    color: var(--ui-ink);
+    line-height: 1.5;
+  }
+}
+
+@layer components {
+  .median-legend {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    color: var(--ui-chart-reference);
+  }
+}

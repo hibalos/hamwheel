@@ -1,0 +1,15 @@
+{
+  "name": "pulsecore",
+  "version": "0.1.0",
+  "description": "Portable zero-allocation C++17 wheel pulse debouncing, binning, ring buffer, and JSON batching core for hamwheel.",
+  "license": "MIT",
+  "frameworks": "*",
+  "platforms": "*",
+  "build": {
+    "includeDir": "include",
+    "srcDir": "src",
+    "flags": [
+      "-std=c++17"
+    ]
+  }
+}

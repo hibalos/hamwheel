@@ -1,0 +1,64 @@
+{
+  "version": 1,
+  "author": "hamwheel",
+  "editor": "wokwi",
+  "parts": [
+    {
+      "type": "wokwi-esp32-devkit-v1",
+      "id": "esp",
+      "top": 0,
+      "left": 0,
+      "attrs": {}
+    },
+    {
+      "type": "wokwi-pushbutton",
+      "id": "btn_hall",
+      "top": 60,
+      "left": -150,
+      "attrs": {
+        "color": "green",
+        "label": "Hall Pulse (G32)"
+      }
+    },
+    {
+      "type": "wokwi-neopixel",
+      "id": "led_status",
+      "top": 140,
+      "left": -140,
+      "attrs": {}
+    },
+    {
+      "type": "wokwi-pushbutton",
+      "id": "btn_reset",
+      "top": -10,
+      "left": -150,
+      "attrs": {
+        "color": "red",
+        "label": "Reset 5s (G39)"
+      }
+    },
+    {
+      "type": "wokwi-resistor",
+      "id": "r_pullup_39",
+      "top": -40,
+      "left": -80,
+      "attrs": {
+        "value": "10000"
+      }
+    }
+  ],
+  "connections": [
+    [ "esp:TX0", "$serialMonitor:RX", "", [] ],
+    [ "esp:RX0", "$serialMonitor:TX", "", [] ],
+    [ "btn_hall:1.r", "esp:D32", "white", [ "h20" ] ],
+    [ "btn_hall:2.r", "esp:GND.1", "black", [ "h20" ] ],
+    [ "led_status:DIN", "esp:D27", "green", [ "h20" ] ],
+    [ "led_status:VDD", "esp:3V3", "red", [ "h10" ] ],
+    [ "led_status:VSS", "esp:GND.2", "black", [ "h10" ] ],
+    [ "btn_reset:1.r", "esp:VN", "orange", [ "h20" ] ],
+    [ "btn_reset:2.r", "esp:GND.1", "black", [ "h10" ] ],
+    [ "r_pullup_39:1", "esp:3V3", "red", [ "v0" ] ],
+    [ "r_pullup_39:2", "esp:VN", "orange", [ "v0" ] ]
+  ],
+  "dependencies": {}
+}

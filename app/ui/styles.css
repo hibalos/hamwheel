@@ -1,0 +1,5 @@
+@import "@ui-sdk/core/layer.css";
+/* Only scan the UI sources so test fixtures never leak utilities into the production bundle. */
+@import "tailwindcss" source(none);
+@source "./";
+@import "./primitives/theme.css";
