@@ -458,4 +458,60 @@ describe('core/webhook', () => {
       expect(sentHeaders['X-Hamwheel-Signature']).toBeUndefined();
     }
   });
+
+  it('strips reserved signature headers via WEBHOOK_EXTRA_HEADER even when signing is disabled', async () => {
+    const spoofedHeaders = [
+      'X-Hamwheel-Signature:spoofed',
+      'x-hamwheel-signature:spoofed',
+      'X-Hamwheel-Timestamp:12345',
+      'x-hamwheel-timestamp:12345',
+    ];
+    for (const secret of [undefined, '', '   ']) {
+      for (const extraHeader of spoofedHeaders) {
+        const mockFetch = vi.fn<typeof fetch>(async () => new Response('ok', { status: 200 }));
+        await deliverWebhook(
+          {
+            webhookUrl: 'https://example.invalid/hook',
+            webhookFormat: 'json',
+            webhookSigningSecret: secret,
+            webhookExtraHeader: extraHeader,
+            webhookTimeoutMs: 8000,
+          },
+          sampleEvent,
+          mockFetch,
+          1765195500000,
+        );
+        const sentHeaders = mockFetch.mock.calls[0][1]?.headers as Record<string, string>;
+        const lowerKeys = Object.keys(sentHeaders).map((k) => k.toLowerCase());
+        expect(lowerKeys).not.toContain('x-hamwheel-signature');
+        expect(lowerKeys).not.toContain('x-hamwheel-timestamp');
+      }
+    }
+  });
+
+  it('uses the untrimmed signing secret bytes for HMAC parity with Python', async () => {
+    const paddedSecret = '  padded-secret  ';
+    const fixedVec = await signWebhookBody(paddedSecret, 1765195500, '{"event":"daily_summary"}');
+    expect(fixedVec).toBe('a3332daa715e36f6671e0df167d96073863be68738c8ce4c2f8d765d42e8a161');
+
+    const mockFetch = vi.fn<typeof fetch>(async () => new Response('ok', { status: 200 }));
+    await deliverWebhook(
+      {
+        webhookUrl: 'https://example.invalid/hook',
+        webhookFormat: 'json',
+        webhookSigningSecret: paddedSecret,
+        webhookTimeoutMs: 8000,
+      },
+      sampleEvent,
+      mockFetch,
+      1765195500000,
+    );
+    const [, init] = mockFetch.mock.calls[0];
+    const body = String(init?.body);
+    const headers = init?.headers as Record<string, string>;
+    const expectedUntrimmed = await signWebhookBody(paddedSecret, 1765195500, body);
+    const unexpectedTrimmed = await signWebhookBody(paddedSecret.trim(), 1765195500, body);
+    expect(headers['X-Hamwheel-Signature']).toBe(`sha256=${expectedUntrimmed}`);
+    expect(headers['X-Hamwheel-Signature']).not.toBe(`sha256=${unexpectedTrimmed}`);
+  });
 });

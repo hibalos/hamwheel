@@ -41,10 +41,13 @@ def verify_webhook_signature(
         return False
 
     ts_str = timestamp_header.strip()
-    if not re.fullmatch(r"[0-9]+", ts_str):
+    if len(ts_str) > 20 or not re.fullmatch(r"[0-9]+", ts_str):
         return False
 
-    ts_int = int(ts_str)
+    try:
+        ts_int = int(ts_str)
+    except ValueError:
+        return False
     current_sec = int(time.time()) if now_sec is None else int(now_sec)
     if abs(current_sec - ts_int) > tolerance_sec:
         return False
@@ -79,7 +82,12 @@ class WebhookMockServer:
         self.delay_ms = delay_ms
         self.log_file = log_file
         self.quiet = quiet
-        self.verify_secret = verify_secret if (verify_secret and verify_secret.strip()) else None
+        if verify_secret is not None:
+            if verify_secret.strip() == "":
+                raise ValueError("verify_secret must be non-empty and cannot be whitespace-only")
+            self.verify_secret: str | None = verify_secret
+        else:
+            self.verify_secret = None
         self.verify_tolerance_sec = max(0, int(verify_tolerance_sec))
 
         self._lock = threading.Lock()
@@ -222,6 +230,12 @@ class WebhookMockServer:
         self.stop()
 
 
+def _non_blank_secret(value: str) -> str:
+    if value.strip() == "":
+        raise argparse.ArgumentTypeError("must be non-empty and cannot be whitespace-only")
+    return value
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="webhook_mock.py",
@@ -254,6 +268,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--verify-secret",
+        type=_non_blank_secret,
         default=None,
         help="Optional HMAC-SHA256 signing secret to verify X-Hamwheel-Signature (default: off)",
     )
@@ -282,7 +297,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     sys.stderr.write(
         f"hamwheel webhook mock listening on {server.url} "
         f"(status={args.status}, delay_ms={args.delay_ms}, "
-        f"verify_hmac={'on' if args.verify_secret else 'off'})\n"
+        f"verify_hmac={'on' if server.verify_secret is not None else 'off'})\n"
     )
     sys.stderr.flush()
     server.serve_forever()

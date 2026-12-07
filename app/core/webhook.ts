@@ -488,17 +488,19 @@ export async function deliverWebhook(
     headers[extra[0]] = extra[1];
   }
 
-  // Apply HMAC-SHA256 signature headers AFTER extra headers so WEBHOOK_EXTRA_HEADER cannot spoof them.
-  const signingSecret = config.webhookSigningSecret?.trim();
-  if (signingSecret) {
-    for (const existingKey of Object.keys(headers)) {
-      const lower = existingKey.toLowerCase();
-      if (lower === 'x-hamwheel-timestamp' || lower === 'x-hamwheel-signature') {
-        delete headers[existingKey];
-      }
+  // Always strip reserved signature headers so WEBHOOK_EXTRA_HEADER cannot spoof them even when signing is off.
+  for (const existingKey of Object.keys(headers)) {
+    const lower = existingKey.toLowerCase();
+    if (lower === 'x-hamwheel-timestamp' || lower === 'x-hamwheel-signature') {
+      delete headers[existingKey];
     }
+  }
+
+  // Only sign when non-whitespace characters exist, but pass the original untrimmed secret bytes for HMAC.
+  const rawSigningSecret = config.webhookSigningSecret;
+  if (rawSigningSecret !== undefined && rawSigningSecret.trim().length > 0) {
     const timestampSec = Math.floor(nowMs / 1000);
-    const sigHex = await signWebhookBody(signingSecret, timestampSec, formatted.body);
+    const sigHex = await signWebhookBody(rawSigningSecret, timestampSec, formatted.body);
     headers['X-Hamwheel-Timestamp'] = String(timestampSec);
     headers['X-Hamwheel-Signature'] = `sha256=${sigHex}`;
   }

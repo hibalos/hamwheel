@@ -136,10 +136,10 @@ Hamwheel never hardcodes a single chat service. Configure notifications via envi
 - `WEBHOOK_EXTRA_HEADER`: Optional custom header (for example `X-Automation-Key:<token>` for Grok Bot routines).
 - `WEBHOOK_SIGNING_SECRET`: Optional HMAC-SHA256 secret; attaches `X-Hamwheel-Timestamp` and `X-Hamwheel-Signature` (`sha256=<hex>`) over `${timestamp}.${body}` (test locally with `python3 tests/mocks/webhook_mock.py --verify-secret <secret>`).
 - `TIMEZONE` / `DAY_CUTOFF_HOUR`: Defaults to `UTC` / `0` (all-day `00:00 → 24:00` window; optionally set `DAY_CUTOFF_HOUR=12` if you prefer noon-to-noon nocturnal grouping, and set e.g. `TIMEZONE=Asia/Tokyo`).
-- **Read-only Agent / Bot API** (protected by `VIEWER_TOKEN` when set; open in local dev when unset):
-  - `POST /api/v1/mcp`: Read-only MCP endpoint exposing `get_device_health`, `get_daily_summary`, and `get_activity_trend`.
-  - `GET /api/v1/trend`: Multi-day activity trend endpoint.
-  - `GET /api/v1/openapi.json`: OpenAPI schema for agent & bot discovery.
+- **Read-only Agent / Bot API**:
+  - `POST /api/v1/mcp`: Read-only MCP endpoint exposing `get_device_health`, `get_daily_summary`, and `get_activity_trend` (requires `Authorization: Bearer <VIEWER_TOKEN>` when `VIEWER_TOKEN` is set — viewer cookies are not accepted; open in local dev when unset).
+  - `GET /api/v1/trend`: Multi-day activity trend endpoint (accepts Bearer token or viewer cookie when `VIEWER_TOKEN` is set; open in local dev when unset).
+  - `GET /api/v1/openapi.json`: Always public (no authentication required); documents the 4 read-only agent endpoints (`/api/v1/health`, `/api/v1/summary`, `/api/v1/trend`, `/api/v1/mcp`).
 - **Optional LLM one-liner (`LLM_ENABLED=false` by default)**: Point `LLM_API_BASE_URL`, `LLM_API_KEY`, and `LLM_MODEL` at any OpenAI-compatible API; failures gracefully fall back to `summary_text = null`.
 
 See [`examples/webhooks.md`](examples/webhooks.md) for webhook recipes (Discord, Slack, ntfy, HMAC verification) and [`examples/agents.md`](examples/agents.md) for MCP client, OpenAPI, and Grok Bot integration guides.
