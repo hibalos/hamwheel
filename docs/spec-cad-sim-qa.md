@@ -78,7 +78,7 @@ Keep CI fast (<5 min) and approachable for contributors:
 | Job | What It Checks |
 |---|---|
 | `hygiene` | `python3 tools/check_secrets_policy.py` — forbids `setInsecure()` in firmware and committed secrets |
-| `backend` | `npx void prepare`, `app/core/` framework-free import check, TypeScript typecheck, Vitest unit & golden tests, and production Worker build |
+| `backend` | `pnpm exec void prepare`, `app/core/` framework-free import check, TypeScript typecheck, Vitest unit & golden tests, and production Worker build |
 | `simulator` | `python3 -m unittest discover -s tests -v` on `tools/sim/` determinism, profiles, scenarios, and `serial_bridge.py` |
 | `pulsecore` | Native C++17 `g++ -std=c++17 -Wall -Wextra -Werror -fno-exceptions -fno-rtti` build & execution of `firmware/pulsecore/tests/test_pulsecore.cpp` |
 | `cad` | OpenSCAD `--hardwarnings` render of all `cad/presets.json` entries, `<= 180 mm` bed fit, `Z = 0` flatness, and negative safety-assert checks |

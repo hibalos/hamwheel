@@ -9,7 +9,7 @@
 
 **Cloudflare Void** (`voidzero-dev/void`, MIT) is a Vite-native full-stack framework targeting Cloudflare Workers and D1:
 - Single Vite project (`app/`) for API routes (`routes/api/v1/`), tiny dashboard (`routes/index.ts` + `lib/dashboard.ts`), scheduled jobs (`crons/`), and D1 (`void/db` automatic resource inference & migrations).
-- Zero-boilerplate developer experience: `npm run dev` (local D1 + API + UI on `http://127.0.0.1:5173`) and `npx void deploy` (provisions D1, applies migrations, deploys Worker).
+- Zero-boilerplate developer experience: `pnpm run dev` (local D1 + API + UI on `http://127.0.0.1:5173`) and `pnpm exec void deploy` (provisions D1, applies migrations, deploys Worker).
 - No `cloudflared` tunnel and no always-on home server required — Wi-Fi microcontrollers POST directly to Cloudflare over HTTPS.
 
 ### Honest Trade-offs & Escape Hatch
@@ -120,7 +120,7 @@ One lightweight page rendered by `app/routes/index.ts` and `app/lib/dashboard.ts
 
 | Variable | Secret? | Purpose |
 |---|---|---|
-| `DEVICE_TOKENS` | Yes | JSON map `{"wheel-01":"<token>"}` (`npx void secret put`) |
+| `DEVICE_TOKENS` | Yes | JSON map `{"wheel-01":"<token>"}` (`pnpm exec void secret put`) |
 | `VIEWER_TOKEN` | Yes | Protects `/api/v1/summary`, detailed `/health`, and `/` |
 | `CRON_SECRET` / `ALLOW_DEV_CRON` | Yes / No | Enables `POST /api/v1/internal/cron` (`ALLOW_DEV_CRON=true` in local dev) |
 | `WEBHOOK_URL` / `WEBHOOK_AUTH_TOKEN` | Yes | Generic webhook destination & optional auth |
@@ -144,7 +144,7 @@ Cloudflare's Free-plan **Bot Fight Mode** blocks non-browser TLS clients (like E
 
 | Target | Default URL | Notes |
 |---|---|---|
-| **Cloudflare Void (v1 primary)** | `http://127.0.0.1:5173` | `cd app && npm run dev` — API + UI + local D1 |
+| **Cloudflare Void (v1 primary)** | `http://127.0.0.1:5173` | `cd app && pnpm run dev` — API + UI + local D1 |
 | **Plain Wrangler (fallback)** | `http://127.0.0.1:8787` | If Void escape hatch is triggered |
 | **Self-hosted Python Hub (optional)** | `http://127.0.0.1:8000` | FastAPI + SQLite using the exact same protocol & DDL |
 

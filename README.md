@@ -127,7 +127,7 @@ All mechanical parts are parametric OpenSCAD models, oriented flat on `Z = 0`, *
 
 ## Generic Webhook & Optional LLM Setup
 
-Hamwheel never hardcodes a single chat service. Configure notifications via environment secrets (e.g., `npx void secret put` in production or `app/.env` locally from `app/env.sample` — never committed to git):
+Hamwheel never hardcodes a single chat service. Configure notifications via environment secrets (e.g., `pnpm exec void secret put` in production or `app/.env` locally from `app/env.sample` — never committed to git):
 
 - `WEBHOOK_URL`: Destination endpoint (omit to disable notifications).
 - `WEBHOOK_FORMAT`: `json` (default), `discord`, `slack`, or `ntfy`.

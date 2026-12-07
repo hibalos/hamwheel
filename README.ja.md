@@ -127,7 +127,7 @@ Node.js 24.22+（または 26.12+）・pnpm 10+・Python 3.11+ があれば、2 
 
 ## 汎用 Webhook・任意 LLM 連携
 
-特定のチャット基盤に依存しない設計です。シークレットは環境変数（本番は `npx void secret put`、ローカルは `app/env.sample` をコピーした `app/.env`、Git 管理対象外）で設定します。
+特定のチャット基盤に依存しない設計です。シークレットは環境変数（本番は `pnpm exec void secret put`、ローカルは `app/env.sample` をコピーした `app/.env`、Git 管理対象外）で設定します。
 
 - `WEBHOOK_URL`: 通知先 URL（未設定なら通知をスキップ）
 - `WEBHOOK_FORMAT`: `json`（標準）/ `discord` / `slack` / `ntfy`
