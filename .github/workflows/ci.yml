@@ -32,15 +32,19 @@ jobs:
         working-directory: app
     steps:
       - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
       - uses: actions/setup-node@v4
         with:
-          node-version: "22"
-          cache: "npm"
-          cache-dependency-path: app/package-lock.json
+          node-version: "lts/*"
+          check-latest: true
+          cache: "pnpm"
+          cache-dependency-path: app/pnpm-lock.yaml
       - name: Install dependencies
-        run: npm ci
+        run: pnpm install --frozen-lockfile
       - name: Generate Void types
-        run: npx void prepare
+        run: pnpm exec void prepare
       - name: Enforce framework-free app/core boundary
         run: |
           if grep -rnE "from ['\"](void(/.*)?|drizzle-orm(/.*)?|hono(/.*)?)['\"]" core/; then
@@ -48,11 +52,11 @@ jobs:
             exit 1
           fi
       - name: Typecheck
-        run: npm run typecheck
+        run: pnpm run typecheck
       - name: Run unit & golden tests
-        run: npm test
+        run: pnpm test
       - name: Build production Worker bundle
-        run: npm run build
+        run: pnpm run build
 
   simulator:
     name: Python Simulator & Bridge Tests

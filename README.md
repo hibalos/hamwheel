@@ -72,15 +72,15 @@ flowchart TB
 
 ## 3-Step Zero-Hardware Quickstart
 
-Run the full backend, database, dashboard, and 7-day telemetry simulation locally in under two minutes (requires Node.js 22+ and Python 3.11+):
+Run the full backend, database, dashboard, and 7-day telemetry simulation locally in under two minutes (requires Node.js 24.22+ or 26.12+, pnpm 10+, and Python 3.11+):
 
 1. **Start the local Cloudflare Void app** (API + dashboard + local D1 on `http://127.0.0.1:5173`):
    ```bash
    cd app
-   npm install
+   pnpm install
    cp env.sample .env
-   npx void db migrate
-   npm run dev
+   pnpm exec void db migrate
+   pnpm run dev
    ```
 2. **Stream 7 days of simulated wheel activity** from a second terminal (at the repo root):
    ```bash

@@ -72,15 +72,15 @@ flowchart TB
 
 ## ハードウェア不要 3 ステップ クイックスタート
 
-Node.js 22+ と Python 3.11+ があれば、2 分ほどでローカル D1・API・ダッシュボード・7 日間のシミュレーションを一気通貫で動かせます。
+Node.js 24.22+（または 26.12+）・pnpm 10+・Python 3.11+ があれば、2 分ほどでローカル D1・API・ダッシュボード・7 日間のシミュレーションを一気通貫で動かせます。
 
 1. **ローカルの Cloudflare Void アプリを起動**（`http://127.0.0.1:5173` で API・UI・ローカル D1 が立ち上がります）:
    ```bash
    cd app
-   npm install
+   pnpm install
    cp env.sample .env
-   npx void db migrate
-   npm run dev
+   pnpm exec void db migrate
+   pnpm run dev
    ```
 2. **別ターミナル（リポジトリ直下）から 7 日分の仮想回し車データを送信**:
    ```bash
