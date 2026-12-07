@@ -405,10 +405,16 @@ export function buildOpenApiDocument(serverUrl: string): Record<string, unknown>
               description: 'Notification accepted with empty body',
             },
             '400': {
-              description: 'Parse error (-32700) or invalid JSON-RPC request (-32600)',
+              description:
+                'Parse/invalid-request JSON-RPC error (-32700 / -32600), unsupported MCP-Protocol-Version header (ErrorResponse), or unsupported notification (empty body)',
               content: {
                 'application/json': {
-                  schema: { $ref: '#/components/schemas/JsonRpcResponse' },
+                  schema: {
+                    oneOf: [
+                      { $ref: '#/components/schemas/JsonRpcResponse' },
+                      { $ref: '#/components/schemas/ErrorResponse' },
+                    ],
+                  },
                 },
               },
             },

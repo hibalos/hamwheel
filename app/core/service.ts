@@ -728,33 +728,25 @@ export class HamwheelService {
         .filter((s) => s.binCount > 0);
     }
 
-    // Supplement un-cronned days from raw minute_bins in a single range query while
-    // reusing persisted daily_summaries whenever available.
-    const computeStartDay = addCalendarDays(missingTargetDays[0], -7);
-    const computeEndDay = missingTargetDays[missingTargetDays.length - 1];
-    const computeRangeDays: string[] = [];
-    for (let cursorDay = computeStartDay; cursorDay <= computeEndDay; cursorDay = addCalendarDays(cursorDay, 1)) {
-      computeRangeDays.push(cursorDay);
-    }
-
-    const uncachedDays = computeRangeDays.filter((d) => !storedByDay.has(d));
-    const firstUncachedWin = getLogicalDayWindow(
-      uncachedDays[0],
+    // Supplement un-cronned target days from raw minute_bins in a single range query while
+    // computing baselines strictly from persisted daily_summaries so results match getSummary().
+    const firstMissingWin = getLogicalDayWindow(
+      missingTargetDays[0],
       device.timezone,
       device.dayCutoffHour,
     );
-    const lastUncachedWin = getLogicalDayWindow(
-      uncachedDays[uncachedDays.length - 1],
+    const lastMissingWin = getLogicalDayWindow(
+      missingTargetDays[missingTargetDays.length - 1],
       device.timezone,
       device.dayCutoffHour,
     );
     const allBins = await this.repo.getBinsInRange(
       device.deviceId,
-      firstUncachedWin.startTs,
-      lastUncachedWin.endTs,
+      firstMissingWin.startTs,
+      lastMissingWin.endTs,
     );
 
-    const windows = computeRangeDays.map((d) =>
+    const windows = missingTargetDays.map((d) =>
       getLogicalDayWindow(d, device.timezone, device.dayCutoffHour),
     );
     const binsByDay: NormalizedBin[][] = windows.map(() => []);
@@ -770,21 +762,14 @@ export class HamwheelService {
       }
     }
 
-    const resolvedByDay = new Map<string, DailySummaryRecord>();
-    for (let i = 0; i < computeRangeDays.length; i++) {
-      const day = computeRangeDays[i];
-      const persisted = storedByDay.get(day);
-      if (persisted) {
-        resolvedByDay.set(day, persisted);
-        continue;
-      }
-
+    const computedByDay = new Map<string, DailySummaryRecord>();
+    for (let i = 0; i < missingTargetDays.length; i++) {
+      const day = missingTargetDays[i];
       const prevDayKey = addCalendarDays(day, -1);
-      const prevDaySummary = resolvedByDay.get(prevDayKey) ?? storedByDay.get(prevDayKey) ?? null;
+      const prevDaySummary = storedByDay.get(prevDayKey) ?? null;
       const baselineSummaries: DailySummaryRecord[] = [];
       for (let offset = 1; offset <= 7; offset++) {
-        const baseKey = addCalendarDays(day, -offset);
-        const base = resolvedByDay.get(baseKey) ?? storedByDay.get(baseKey);
+        const base = storedByDay.get(addCalendarDays(day, -offset));
         if (base) {
           baselineSummaries.push(base);
         }
@@ -817,12 +802,12 @@ export class HamwheelService {
         highSpikeMinDistanceM: this.config.highSpikeMinDistanceM,
       });
 
-      resolvedByDay.set(day, { ...computed.summary, alerts });
+      computedByDay.set(day, { ...computed.summary, alerts });
     }
 
     const result: DailySummaryRecord[] = [];
     for (const day of targetDays) {
-      const summary = storedByDay.get(day) ?? resolvedByDay.get(day);
+      const summary = storedByDay.get(day) ?? computedByDay.get(day);
       if (summary && summary.binCount > 0) {
         result.push(summary);
       }
