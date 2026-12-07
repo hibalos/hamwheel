@@ -20,6 +20,8 @@ export const DEFAULT_PURGE_CHUNK_LIMIT = 2000;
 export const DEFAULT_WEBHOOK_TIMEOUT_MS = 8000;
 export const DEFAULT_WEBHOOK_MAX_ATTEMPTS = 5;
 export const NON_MEDICAL_DISCLAIMER = 'For observation only; not a veterinary diagnosis.';
+export const NON_MEDICAL_DISCLAIMER_JA =
+  '※本データは観察の参考情報であり、獣医学的な診断ではありません。異変を感じた場合は獣医師にご相談ください。';
 
 export type ErrorCode =
   | 'VALIDATION_ERROR'
@@ -149,6 +151,8 @@ export interface DailySummaryResponse {
 
 export type WebhookFormat = 'json' | 'discord' | 'slack' | 'ntfy';
 
+export type WebhookLang = 'en' | 'ja';
+
 export type WebhookStatus = 'pending' | 'sent' | 'failed';
 
 export interface WebhookQueueItem {
@@ -246,8 +250,10 @@ export interface AppConfig {
   quietHoursEnd?: number;
   webhookUrl?: string;
   webhookFormat: WebhookFormat;
+  webhookLang: WebhookLang;
   webhookAuthToken?: string;
   webhookExtraHeader?: string;
+  webhookSigningSecret?: string;
   webhookTimeoutMs: number;
   webhookMaxAttempts: number;
   llmEnabled: boolean;
@@ -273,6 +279,7 @@ export function createDefaultConfig(overrides: Partial<AppConfig> = {}): AppConf
     highSpikeMinDistanceM: DEFAULT_HIGH_SPIKE_MIN_DISTANCE_M,
     offlineThresholdMin: DEFAULT_OFFLINE_THRESHOLD_MIN,
     webhookFormat: 'json',
+    webhookLang: 'en',
     webhookTimeoutMs: DEFAULT_WEBHOOK_TIMEOUT_MS,
     webhookMaxAttempts: DEFAULT_WEBHOOK_MAX_ATTEMPTS,
     llmEnabled: false,
