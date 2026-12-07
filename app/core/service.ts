@@ -33,6 +33,13 @@ import {
   type PulsesIngestResponse,
   type WebhookEventPayload,
 } from './types.js';
+import {
+  buildActivityTrendResponse,
+  toTrendDay,
+  TREND_DEFAULT_DAYS,
+  TREND_MAX_DAYS,
+  type ActivityTrendResponse,
+} from './trend.js';
 import { deliverWebhook, generateLlmSummary, sanitizeUntrustedLabel } from './webhook.js';
 
 function formatDailySummaryResponse(
@@ -263,6 +270,76 @@ export class HamwheelService {
     });
 
     return formatDailySummaryResponse(effectiveDevice, { ...computed.summary, alerts });
+  }
+
+  async getActivityTrend(
+    params: { deviceId?: string; days?: number; timezone?: string } = {},
+    nowMs: number = Date.now(),
+  ): Promise<ActivityTrendResponse> {
+    const days = params.days ?? TREND_DEFAULT_DAYS;
+    if (
+      typeof days !== 'number' ||
+      !Number.isInteger(days) ||
+      days < 1 ||
+      days > TREND_MAX_DAYS
+    ) {
+      throw new DomainError(
+        'VALIDATION_ERROR',
+        400,
+        `days must be an integer between 1 and ${TREND_MAX_DAYS}`,
+      );
+    }
+
+    const trimmedTz = params.timezone?.trim();
+    if (params.timezone !== undefined && !isValidTimeZone(trimmedTz)) {
+      throw new DomainError('VALIDATION_ERROR', 400, `Invalid IANA timezone: ${params.timezone}`);
+    }
+
+    const device = await this.resolveDevice(params.deviceId);
+    if (!device) {
+      throw new DomainError(
+        'NOT_FOUND',
+        404,
+        params.deviceId ? `Device not found: ${params.deviceId}` : 'No registered devices found',
+      );
+    }
+
+    const effectiveTz = trimmedTz ?? device.timezone;
+    const nowSec = Math.floor(nowMs / 1000);
+    const endDay = getPreviousCompletedDay(nowSec, effectiveTz, device.dayCutoffHour);
+    const startDay = addCalendarDays(endDay, -(days - 1));
+
+    let trendDays: DailySummaryRecord[];
+    if (effectiveTz === device.timezone) {
+      trendDays = await this.resolveTrendSummariesInDeviceTimezone(
+        device,
+        startDay,
+        endDay,
+        days,
+        nowSec,
+      );
+    } else {
+      const computed = await this.computeSummariesInTimezone(
+        device,
+        effectiveTz,
+        endDay,
+        days + 7,
+        nowSec,
+      );
+      trendDays = computed
+        .map((entry) => entry.summary)
+        .filter((s) => s.day >= startDay && s.day <= endDay && s.binCount > 0)
+        .sort((a, b) => a.day.localeCompare(b.day));
+    }
+
+    return buildActivityTrendResponse({
+      deviceId: device.deviceId,
+      timezone: effectiveTz,
+      daysRequested: days,
+      startDay,
+      endDay,
+      days: trendDays.map(toTrendDay),
+    });
   }
 
   async getHealth(authenticated: boolean, nowMs: number = Date.now()): Promise<HealthResponse> {
@@ -623,6 +700,119 @@ export class HamwheelService {
     }
 
     return results;
+  }
+
+  private async resolveTrendSummariesInDeviceTimezone(
+    device: DeviceRecord,
+    startDay: string,
+    endDay: string,
+    days: number,
+    nowSec: number,
+  ): Promise<DailySummaryRecord[]> {
+    const stored = await this.repo.listRecentDailySummaries(
+      device.deviceId,
+      addCalendarDays(endDay, 1),
+      days + 7,
+    );
+    const storedByDay = new Map(stored.map((s) => [s.day, s]));
+
+    const targetDays: string[] = [];
+    for (let offset = -(days - 1); offset <= 0; offset++) {
+      targetDays.push(addCalendarDays(endDay, offset));
+    }
+
+    const missingTargetDays = targetDays.filter((d) => !storedByDay.has(d));
+    if (missingTargetDays.length === 0) {
+      return targetDays
+        .map((d) => storedByDay.get(d)!)
+        .filter((s) => s.binCount > 0);
+    }
+
+    // Supplement un-cronned target days from raw minute_bins in a single range query while
+    // computing baselines strictly from persisted daily_summaries so results match getSummary().
+    const firstMissingWin = getLogicalDayWindow(
+      missingTargetDays[0],
+      device.timezone,
+      device.dayCutoffHour,
+    );
+    const lastMissingWin = getLogicalDayWindow(
+      missingTargetDays[missingTargetDays.length - 1],
+      device.timezone,
+      device.dayCutoffHour,
+    );
+    const allBins = await this.repo.getBinsInRange(
+      device.deviceId,
+      firstMissingWin.startTs,
+      lastMissingWin.endTs,
+    );
+
+    const windows = missingTargetDays.map((d) =>
+      getLogicalDayWindow(d, device.timezone, device.dayCutoffHour),
+    );
+    const binsByDay: NormalizedBin[][] = windows.map(() => []);
+    let binCursor = 0;
+    for (let i = 0; i < windows.length; i++) {
+      const win = windows[i];
+      while (binCursor < allBins.length && allBins[binCursor].binEndTs <= win.startTs) {
+        binCursor += 1;
+      }
+      while (binCursor < allBins.length && allBins[binCursor].binEndTs <= win.endTs) {
+        binsByDay[i].push(allBins[binCursor]);
+        binCursor += 1;
+      }
+    }
+
+    const computedByDay = new Map<string, DailySummaryRecord>();
+    for (let i = 0; i < missingTargetDays.length; i++) {
+      const day = missingTargetDays[i];
+      const prevDayKey = addCalendarDays(day, -1);
+      const prevDaySummary = storedByDay.get(prevDayKey) ?? null;
+      const baselineSummaries: DailySummaryRecord[] = [];
+      for (let offset = 1; offset <= 7; offset++) {
+        const base = storedByDay.get(addCalendarDays(day, -offset));
+        if (base) {
+          baselineSummaries.push(base);
+        }
+      }
+
+      const computed = computeDailySummary({
+        deviceId: device.deviceId,
+        day,
+        timezone: device.timezone,
+        dayCutoffHour: device.dayCutoffHour,
+        trackDiameterMm: device.trackDiameterMm,
+        bins: binsByDay[i],
+        prevDaySummary,
+        baselineSummaries,
+        maxPlausibleSpeedMps: this.config.maxPlausibleSpeedMps,
+        warmupDays: this.config.warmupDays,
+        minCoverageBins: this.config.minCoverageBins,
+        computedAt: nowSec,
+      });
+
+      const alerts = evaluateDailyAlerts({
+        distanceM: computed.summary.distanceM,
+        binCount: computed.summary.binCount,
+        median7d: computed.median7d,
+        qualifiedBaselineDays: computed.qualifiedBaselineDays,
+        warmupDays: this.config.warmupDays,
+        minCoverageBins: this.config.minCoverageBins,
+        lowActivityRatio: this.config.lowActivityRatio,
+        highSpikeRatio: this.config.highSpikeRatio,
+        highSpikeMinDistanceM: this.config.highSpikeMinDistanceM,
+      });
+
+      computedByDay.set(day, { ...computed.summary, alerts });
+    }
+
+    const result: DailySummaryRecord[] = [];
+    for (const day of targetDays) {
+      const summary = storedByDay.get(day) ?? computedByDay.get(day);
+      if (summary && summary.binCount > 0) {
+        result.push(summary);
+      }
+    }
+    return result;
   }
 
   private async resolveDevice(deviceId?: string): Promise<DeviceRecord | null> {
